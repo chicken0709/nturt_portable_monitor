@@ -59,12 +59,26 @@ if [[ "${READY}" -ne 1 ]]; then
 fi
 
 mkdir -p "${CHROMIUM_PROFILE}"
+
+# Touchscreen support: run Chromium as a native Wayland client when a Wayland
+# session is available (Raspberry Pi OS Bookworm). Under XWayland the touchscreen
+# arrives as an emulated mouse, so finger drags select text instead of scrolling.
+CHROMIUM_FLAGS=(
+    --user-data-dir="${CHROMIUM_PROFILE}"
+    --no-first-run
+    --force-device-scale-factor=1.0
+    --touch-events=enabled
+)
+if [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
+    CHROMIUM_FLAGS+=(--ozone-platform=wayland)
+fi
+
 if [[ "${NTURT_KIOSK:-1}" == "0" ]]; then
     echo "Opening ${URL} in a Chromium app window. Close the window to stop the monitor."
-    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --app="${URL}" &
+    "${BROWSER}" "${CHROMIUM_FLAGS[@]}" --app="${URL}" &
 else
     echo "Opening ${URL} in Chromium kiosk mode. Press Alt+F4 to close and stop the monitor."
-    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --disable-infobars --kiosk "${URL}" &
+    "${BROWSER}" "${CHROMIUM_FLAGS[@]}" --disable-infobars --kiosk "${URL}" &
     # "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --use-gl=angle --use-angle=swiftshader --disable-infobars --kiosk "${URL}" &
 fi
 BROWSER_PID=$!
