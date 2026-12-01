@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 SERVER_DIR = Path(__file__).resolve().parent
-DBC_FILE = SERVER_DIR / "dbc" / "NTUR_EP6_260617.dbc"
+DBC_FILE = SERVER_DIR / "dbc" / "NTUR_EP6_261201.dbc"
 XSENS_DBC_FILE = SERVER_DIR / "dbc" / "Xsens_MTi_600_series.dbc"
 
 # CAN ID : (subsystem, handler_function_name, param_type)

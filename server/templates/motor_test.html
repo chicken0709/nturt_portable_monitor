@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motor Test - NTURT CAN Monitor</title>
+    <link rel="icon" href="/static/images/logo.png" type="image/png">
+    <link rel="stylesheet" href="/static/css/motor_test.css">
+    <script src="/static/js/motor_test.js" defer></script>
+</head>
+<body>
+    <main class="motor-app">
+        <header class="top-bar">
+            <a class="home-link" href="/" aria-label="Back to home">←</a>
+            <div class="title-block">
+                <h1>Motor Test</h1>
+                <p>NTURT · CAN0 inverter commands</p>
+            </div>
+            <div class="can-status" role="status">
+                <span id="transmission-dot" class="status-dot"></span>
+                <div>
+                    <strong id="transmission-status">Transmission disabled</strong>
+                    <small id="transmission-detail">CAN0 · 4 inverters · 10 ms frame period</small>
+                </div>
+            </div>
+            <button id="transmission-toggle" class="transmission-button" type="button" aria-pressed="false">Enable Transmission</button>
+        </header>
+
+        <p class="safety-line">
+            <strong>Safety</strong>
+            <span>Enable only with all torque at 0. Zero torque is sent on stop or if this page loses contact for 0.5&nbsp;s. Regen and power limit unlock when torque is at 0.</span>
+        </p>
+
+        <section class="master-controls" aria-label="Controls for all four motors">
+            <div class="master-regen">
+                <span class="control-label">Regen · all wheels</span>
+                <button id="regen-master" class="regen-switch" type="button" role="switch" aria-checked="false">
+                    <span class="regen-switch-track"><span class="regen-switch-thumb"></span></span>
+                    <span id="regen-master-state">Off · drive torque</span>
+                </button>
+            </div>
+            <div class="master-power">
+                <label class="control-label" for="power-limit">Power limit · all wheels</label>
+                <div class="power-row">
+                    <input id="power-limit" class="power-slider" type="range" min="0" max="70" step="1" value="0">
+                    <span class="power-readout"><output id="power-value" for="power-limit">0</output><small>kW</small></span>
+                </div>
+            </div>
+            <button id="zero-all" class="reset-button" type="button">Zero all torque</button>
+        </section>
+
+        <section class="motor-grid" aria-label="Four motor controls">
+            <article class="motor-card front-left" data-motor="fl">
+                <header class="motor-card-header">
+                    <span class="motor-code">FL</span>
+                    <h2>Front Left</h2>
+                </header>
+                <div class="readout">
+                    <output class="motor-value" for="motor-fl">0.0</output>
+                    <span class="value-caption">DRIVE · Nm</span>
+                </div>
+                <div class="slider-area">
+                    <span class="scale-label">20</span>
+                    <input class="motor-slider" id="motor-fl" type="range" min="0" max="20" step="0.1" value="0" aria-label="Front left motor torque in newton-metres">
+                    <span class="scale-label">0</span>
+                </div>
+                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+            </article>
+
+            <article class="motor-card front-right" data-motor="fr">
+                <header class="motor-card-header">
+                    <span class="motor-code">FR</span>
+                    <h2>Front Right</h2>
+                </header>
+                <div class="readout">
+                    <output class="motor-value" for="motor-fr">0.0</output>
+                    <span class="value-caption">DRIVE · Nm</span>
+                </div>
+                <div class="slider-area">
+                    <span class="scale-label">20</span>
+                    <input class="motor-slider" id="motor-fr" type="range" min="0" max="20" step="0.1" value="0" aria-label="Front right motor torque in newton-metres">
+                    <span class="scale-label">0</span>
+                </div>
+                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+            </article>
+
+            <article class="motor-card rear-left" data-motor="rl">
+                <header class="motor-card-header">
+                    <span class="motor-code">RL</span>
+                    <h2>Rear Left</h2>
+                </header>
+                <div class="readout">
+                    <output class="motor-value" for="motor-rl">0.0</output>
+                    <span class="value-caption">DRIVE · Nm</span>
+                </div>
+                <div class="slider-area">
+                    <span class="scale-label">20</span>
+                    <input class="motor-slider" id="motor-rl" type="range" min="0" max="20" step="0.1" value="0" aria-label="Rear left motor torque in newton-metres">
+                    <span class="scale-label">0</span>
+                </div>
+                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+            </article>
+
+            <article class="motor-card rear-right" data-motor="rr">
+                <header class="motor-card-header">
+                    <span class="motor-code">RR</span>
+                    <h2>Rear Right</h2>
+                </header>
+                <div class="readout">
+                    <output class="motor-value" for="motor-rr">0.0</output>
+                    <span class="value-caption">DRIVE · Nm</span>
+                </div>
+                <div class="slider-area">
+                    <span class="scale-label">20</span>
+                    <input class="motor-slider" id="motor-rr" type="range" min="0" max="20" step="0.1" value="0" aria-label="Rear right motor torque in newton-metres">
+                    <span class="scale-label">0</span>
+                </div>
+                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+            </article>
+        </section>
+
+        <footer class="status-bar">
+            <span id="preview-status" aria-live="polite">No CAN commands being sent</span>
+        </footer>
+    </main>
+    <script src="/static/js/app_exit.js" defer></script>
+</body>
+</html>

@@ -17,10 +17,10 @@ import ipaddress
 from pathlib import Path
 from typing import List, Dict
 from packaging import version
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fastapi import FastAPI, WebSocket, Request
+from fastapi import FastAPI, WebSocket, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -52,6 +52,12 @@ ADMINSHELL_SESSION_SECRET = os.environ.get(
     "nturacing-adminshell-session-secret",
 )
 
+# Motor test: INVCMD1-4 (0x211-0x214) on CAN0, see NTUR_EP6_261201.dbc
+MOTOR_WHEELS = ("fl", "fr", "rl", "rr")
+MOTOR_FRAME_IDS = {"fl": 0x211, "fr": 0x212, "rl": 0x213, "rr": 0x214}
+MOTOR_MAX_TORQUE_NM = 20.0  # CTRL_TRQ_CMD is sent in Nm (0.02 Nm/LSB)
+MOTOR_POWER_LIMIT_MAX_KW = 70  # CTRL_POWER_LIMIT raw value, read by the inverter as kW
+
 # FastAPI app setup
 app = FastAPI()
 app.add_middleware(
@@ -80,6 +86,15 @@ class RemoteCANServer:
         self.can_buses = {}
         self.can_last_message_time = {"can0": None, "can1": None}
         self.can_reader_tasks = []
+        self.motor_test_enabled = False
+        self.motor_test_values = dict.fromkeys(MOTOR_WHEELS, 0.0)
+        self.motor_test_regen = dict.fromkeys(MOTOR_WHEELS, False)
+        self.motor_test_power_limit = 0
+        self.motor_test_last_update = None
+        self.motor_test_status = "Transmission disabled"
+        self.motor_test_error = ""
+        self.motor_test_lock = asyncio.Lock()
+        self.motor_test_task = None
         
         # Initialize CAN decoder
         self.decoder = CANDecoder()
@@ -125,6 +140,134 @@ class RemoteCANServer:
             except Exception as error:
                 print(f"Error reading {interface}: {error}")
                 await asyncio.sleep(0.1)
+
+    def _reset_motor_test(self, status):
+        # Caller holds motor_test_lock. Regen and the power limit are kept so they can be reused.
+        self.motor_test_enabled = False
+        self.motor_test_values = dict.fromkeys(MOTOR_WHEELS, 0.0)
+        self.motor_test_last_update = None
+        self.motor_test_status = status
+
+    def _send_disabled_motor_frames(self):
+        self._send_motor_frames(dict.fromkeys(MOTOR_WHEELS, 0.0), dict.fromkeys(MOTOR_WHEELS, False), 0, enabled=False)
+
+    async def set_motor_test_state(self, enabled, values=None, regen=None, power_limit=None, heartbeat=False):
+        async with self.motor_test_lock:
+            if not enabled:
+                was_enabled = self.motor_test_enabled
+                self._reset_motor_test("Transmission disabled")
+                if not was_enabled:
+                    return
+                try:
+                    if "can0" not in self.can_buses:
+                        raise RuntimeError("CAN0 is unavailable; could not send zero-torque frames.")
+                    await asyncio.to_thread(self._send_disabled_motor_frames)
+                    self.motor_test_status = "Transmission disabled; zero torque sent with inverter disabled"
+                    self.motor_test_error = ""
+                except Exception as error:
+                    self.motor_test_status = "Transmission disabled; zero-torque send failed"
+                    self.motor_test_error = str(error)
+                return
+
+            if "can0" not in self.can_buses:
+                raise RuntimeError("CAN0 is unavailable. Check the interface and CAN adapter.")
+            if not self.decoder.db:
+                raise RuntimeError("The motor control DBC could not be loaded.")
+            if heartbeat and not self.motor_test_enabled:
+                raise RuntimeError("Transmission stopped. Press Enable Transmission to start it again.")
+            if not isinstance(values, dict) or not isinstance(regen, dict):
+                raise ValueError("Torque values and regen settings must be provided for all four wheels.")
+
+            clean_values = {}
+            clean_regen = {}
+            for wheel in MOTOR_WHEELS:
+                try:
+                    value = float(values.get(wheel, 0))
+                except (TypeError, ValueError) as error:
+                    raise ValueError(f"{wheel.upper()} torque must be a number from 0 to {MOTOR_MAX_TORQUE_NM:g} Nm.") from error
+                if not 0 <= value <= MOTOR_MAX_TORQUE_NM:
+                    raise ValueError(f"{wheel.upper()} torque must be between 0 and {MOTOR_MAX_TORQUE_NM:g} Nm.")
+                wheel_regen = regen.get(wheel)
+                if not isinstance(wheel_regen, bool):
+                    raise ValueError(f"{wheel.upper()} regen setting must be true or false.")
+                clean_values[wheel] = value
+                clean_regen[wheel] = wheel_regen
+            if (
+                isinstance(power_limit, bool)
+                or not isinstance(power_limit, (int, float))
+                or power_limit != int(power_limit)
+                or not 0 <= power_limit <= MOTOR_POWER_LIMIT_MAX_KW
+            ):
+                raise ValueError(f"Power limit must be a whole number from 0 to {MOTOR_POWER_LIMIT_MAX_KW} kW.")
+            power_limit = int(power_limit)
+
+            all_zero = not any(clean_values.values())
+            if not self.motor_test_enabled:
+                if not all_zero:
+                    raise ValueError("Set all torque sliders to zero before enabling transmission.")
+            else:
+                for wheel in MOTOR_WHEELS:
+                    if clean_values[wheel] and clean_regen[wheel] != self.motor_test_regen[wheel]:
+                        raise ValueError(f"{wheel.upper()} regen can only be switched with its torque slider at zero.")
+                if not all_zero and power_limit != self.motor_test_power_limit:
+                    raise ValueError("The power limit can only be changed with all torque sliders at zero.")
+
+            self.motor_test_values = clean_values
+            self.motor_test_regen = clean_regen
+            self.motor_test_power_limit = power_limit
+            self.motor_test_last_update = time.monotonic()
+            self.motor_test_enabled = True
+            self.motor_test_status = "Transmitting CAN0 motor commands"
+            self.motor_test_error = ""
+
+    def _send_motor_frames(self, values, regen, power_limit, enabled=True):
+        bus = self.can_buses["can0"]
+        for wheel, frame_id in MOTOR_FRAME_IDS.items():
+            # Regen requests braking torque, sent as a negative torque command.
+            target_torque_nm = -values[wheel] if regen[wheel] else values[wheel]
+            payload = self.decoder.db.encode_message(
+                frame_id,
+                {
+                    "CTRL_ENABLE": int(enabled),
+                    "CTRL_REGEN": int(regen[wheel]),
+                    "CTRL_FAULT_RESET": 0,
+                    "CTRL_TRQ_CMD": target_torque_nm,
+                    "CTRL_POWER_LIMIT": power_limit,
+                },
+                strict=False,
+            )
+            bus.send(can.Message(arbitration_id=frame_id, data=payload, is_extended_id=False))
+
+    async def motor_test_transmit_loop(self):
+        period = 0.01  # INVCMD frames are documented as 10 ms in the DBC.
+        while True:
+            await asyncio.sleep(period)
+            async with self.motor_test_lock:
+                if not self.motor_test_enabled:
+                    continue
+                heartbeat_age = time.monotonic() - (self.motor_test_last_update or 0)
+                if heartbeat_age > 0.5:
+                    self._reset_motor_test("Transmission stopped; control page disconnected")
+                    try:
+                        await asyncio.to_thread(self._send_disabled_motor_frames)
+                        self.motor_test_error = ""
+                    except Exception as error:
+                        self.motor_test_error = str(error)
+                    continue
+                try:
+                    await asyncio.to_thread(
+                        self._send_motor_frames,
+                        dict(self.motor_test_values),
+                        dict(self.motor_test_regen),
+                        self.motor_test_power_limit,
+                    )
+                except Exception as error:
+                    self._reset_motor_test("Transmission stopped after a CAN error")
+                    self.motor_test_error = str(error)
+                    try:
+                        await asyncio.to_thread(self._send_disabled_motor_frames)
+                    except Exception:
+                        pass
 
     def close_can_interfaces(self):
         for task in self.can_reader_tasks:
@@ -213,6 +356,22 @@ def _is_adminshell_request_authenticated(request: Request) -> bool:
 def _is_adminshell_websocket_authenticated(websocket: WebSocket) -> bool:
     return _verify_adminshell_session(websocket.cookies.get(ADMINSHELL_COOKIE_NAME))
 
+def _is_local_motor_control_request(request: Request) -> bool:
+    client_host = request.client.host if request.client else ""
+    try:
+        if not ipaddress.ip_address(client_host).is_loopback:
+            return False
+        origin = urlparse(request.headers.get("origin", ""))
+        origin_host = (origin.hostname or "").lower()
+        origin_port = origin.port or (443 if origin.scheme == "https" else 80)
+        return (
+            origin.scheme in {"http", "https"}
+            and origin_host in {"localhost", "127.0.0.1", "::1"}
+            and origin_port == WEB_PORT
+        )
+    except ValueError:
+        return False
+
 # FastAPI Routes
 @app.get("/", response_class=HTMLResponse)
 async def main_navigation(request: Request):
@@ -229,6 +388,10 @@ async def ams_dashboard(request: Request):
 @app.get("/TQ", response_class=HTMLResponse)
 async def tq_dashboard(request: Request):
     return templates.TemplateResponse(request, "torque_dashboard.html", {"request": request})
+
+@app.get("/motor-test", response_class=HTMLResponse)
+async def motor_test(request: Request):
+    return templates.TemplateResponse(request, "motor_test.html", {"request": request})
 
 @app.get("/dashboard", response_class=HTMLResponse)
 async def chart_dashboard(request: Request):
@@ -369,6 +532,47 @@ async def get_status():
         'can_interfaces': can_interfaces,
     }
 
+def _motor_test_snapshot():
+    return {
+        "enabled": can_server.motor_test_enabled,
+        "values": can_server.motor_test_values,
+        "regen": can_server.motor_test_regen,
+        "power_limit": can_server.motor_test_power_limit,
+        "status": can_server.motor_test_status,
+        "error": can_server.motor_test_error,
+    }
+
+@app.get('/api/motor-test/status')
+async def get_motor_test_status():
+    if not can_server:
+        return {"enabled": False, "status": "CAN server not initialized", "error": ""}
+    return _motor_test_snapshot()
+
+@app.post('/api/motor-test/control')
+async def motor_test_control(request: Request):
+    if not _is_local_motor_control_request(request):
+        raise HTTPException(status_code=403, detail="Motor control is only available from the Pi's local app.")
+    if not can_server:
+        raise HTTPException(status_code=503, detail="CAN server is not initialized.")
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValueError("A JSON object is required.")
+        enabled = payload.get("enabled") is True
+        if enabled:
+            await can_server.set_motor_test_state(
+                True,
+                payload.get("values"),
+                regen=payload.get("regen"),
+                power_limit=payload.get("power_limit"),
+                heartbeat=payload.get("heartbeat") is True,
+            )
+        else:
+            await can_server.set_motor_test_state(False)
+    except (ValueError, RuntimeError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return _motor_test_snapshot()
+
 @app.post('/api/app/exit')
 async def exit_app(request: Request):
     client_host = request.client.host if request.client else ""
@@ -397,6 +601,7 @@ async def start_vehicle_data_server():
         asyncio.create_task(can_server.read_can_interface(interface, bus))
         for interface, bus in can_server.can_buses.items()
     ]
+    can_server.motor_test_task = asyncio.create_task(can_server.motor_test_transmit_loop())
     
     # start broadcaster loop
     broadcaster_task = asyncio.create_task(can_server.broadcaster_loop())
@@ -410,6 +615,10 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     if can_server:
+        await can_server.set_motor_test_state(False)
+        if can_server.motor_test_task:
+            can_server.motor_test_task.cancel()
+            await asyncio.gather(can_server.motor_test_task, return_exceptions=True)
         can_server.close_can_interfaces()
 
 if __name__ == '__main__':

@@ -61,10 +61,11 @@ fi
 mkdir -p "${CHROMIUM_PROFILE}"
 if [[ "${NTURT_KIOSK:-1}" == "0" ]]; then
     echo "Opening ${URL} in a Chromium app window. Close the window to stop the monitor."
-    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --app="${URL}" &
+    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --app="${URL}" &
 else
     echo "Opening ${URL} in Chromium kiosk mode. Press Alt+F4 to close and stop the monitor."
-    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --disable-infobars --kiosk "${URL}" &
+    "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --disable-infobars --kiosk "${URL}" &
+    # "${BROWSER}" --user-data-dir="${CHROMIUM_PROFILE}" --no-first-run --force-device-scale-factor=1.0 --use-gl=angle --use-angle=swiftshader --disable-infobars --kiosk "${URL}" &
 fi
 BROWSER_PID=$!
 wait "${BROWSER_PID}"
