@@ -28,22 +28,22 @@
 
         <p class="safety-line">
             <strong>Safety</strong>
-            <span>Enable only with all torque at 0. Zero torque is sent on stop or if this page loses contact for 0.5&nbsp;s. Regen and power limit unlock when torque is at 0.</span>
+            <span>Enable only with all torque at 0. Zero torque is sent on stop or if this page loses contact for 0.5&nbsp;s. Regen overrides drive: while it is applied, every wheel gets its regen percentage of the regen torque and the drive sliders are ignored. Regen and the power limits change immediately, even with torque applied. Each wheel's power limit is 0&ndash;30&nbsp;kW and the four together cannot exceed 80&nbsp;kW.</span>
         </p>
 
         <section class="master-controls" aria-label="Controls for all four motors">
             <div class="master-regen">
-                <span class="control-label">Regen · all wheels</span>
-                <button id="regen-master" class="regen-switch" type="button" role="switch" aria-checked="false">
-                    <span class="regen-switch-track"><span class="regen-switch-thumb"></span></span>
-                    <span id="regen-master-state">Off · drive torque</span>
-                </button>
+                <label class="control-label" for="regen-torque">Regen · all wheels</label>
+                <div class="power-row">
+                    <input id="regen-torque" class="regen-slider" type="range" min="-25" max="0" step="0.1" value="0">
+                    <span class="power-readout regen-readout"><output id="regen-value" for="regen-torque">0.0</output></span>
+                </div>
             </div>
             <div class="master-power">
-                <label class="control-label" for="power-limit">Power limit · all wheels</label>
+                <span class="control-label">Power limit · total</span>
                 <div class="power-row">
-                    <input id="power-limit" class="power-slider" type="range" min="0" max="70" step="1" value="0">
-                    <span class="power-readout"><output id="power-value" for="power-limit">0</output><small>kW</small></span>
+                    <div class="power-total-bar"><span id="power-total-fill"></span></div>
+                    <span class="power-readout"><output id="power-total">0</output><small>/ 80 kW</small></span>
                 </div>
             </div>
             <button id="zero-all" class="reset-button" type="button">Zero all torque</button>
@@ -57,14 +57,27 @@
                 </header>
                 <div class="readout">
                     <output class="motor-value" for="motor-fl">0.0</output>
-                    <span class="value-caption">DRIVE · Nm</span>
+                    <span class="value-caption">DRIVE</span>
                 </div>
                 <div class="slider-area">
-                    <span class="scale-label">20</span>
-                    <input class="motor-slider" id="motor-fl" type="range" min="0" max="20" step="0.1" value="0" aria-label="Front left motor torque in newton-metres">
+                    <span class="scale-label">25</span>
+                    <input class="motor-slider" id="motor-fl" type="range" min="0" max="25" step="0.1" value="0" aria-label="Front left motor torque">
                     <span class="scale-label">0</span>
                 </div>
-                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+                <div class="wheel-power">
+                    <label class="control-label" for="power-fl">Power limit</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-power-slider" id="power-fl" type="range" min="0" max="30" step="1" value="0">
+                        <span class="power-readout"><output class="wheel-power-value" for="power-fl">0</output><small>kW</small></span>
+                    </div>
+                </div>
+                <div class="wheel-power wheel-regen">
+                    <label class="control-label" for="regen-pct-fl">Regen share</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-regen-slider" id="regen-pct-fl" type="range" min="0" max="100" step="1" value="100">
+                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-fl">100</output><small>%</small></span>
+                    </div>
+                </div>
             </article>
 
             <article class="motor-card front-right" data-motor="fr">
@@ -74,14 +87,27 @@
                 </header>
                 <div class="readout">
                     <output class="motor-value" for="motor-fr">0.0</output>
-                    <span class="value-caption">DRIVE · Nm</span>
+                    <span class="value-caption">DRIVE</span>
                 </div>
                 <div class="slider-area">
-                    <span class="scale-label">20</span>
-                    <input class="motor-slider" id="motor-fr" type="range" min="0" max="20" step="0.1" value="0" aria-label="Front right motor torque in newton-metres">
+                    <span class="scale-label">25</span>
+                    <input class="motor-slider" id="motor-fr" type="range" min="0" max="25" step="0.1" value="0" aria-label="Front right motor torque">
                     <span class="scale-label">0</span>
                 </div>
-                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+                <div class="wheel-power">
+                    <label class="control-label" for="power-fr">Power limit</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-power-slider" id="power-fr" type="range" min="0" max="30" step="1" value="0">
+                        <span class="power-readout"><output class="wheel-power-value" for="power-fr">0</output><small>kW</small></span>
+                    </div>
+                </div>
+                <div class="wheel-power wheel-regen">
+                    <label class="control-label" for="regen-pct-fr">Regen share</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-regen-slider" id="regen-pct-fr" type="range" min="0" max="100" step="1" value="100">
+                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-fr">100</output><small>%</small></span>
+                    </div>
+                </div>
             </article>
 
             <article class="motor-card rear-left" data-motor="rl">
@@ -91,14 +117,27 @@
                 </header>
                 <div class="readout">
                     <output class="motor-value" for="motor-rl">0.0</output>
-                    <span class="value-caption">DRIVE · Nm</span>
+                    <span class="value-caption">DRIVE</span>
                 </div>
                 <div class="slider-area">
-                    <span class="scale-label">20</span>
-                    <input class="motor-slider" id="motor-rl" type="range" min="0" max="20" step="0.1" value="0" aria-label="Rear left motor torque in newton-metres">
+                    <span class="scale-label">25</span>
+                    <input class="motor-slider" id="motor-rl" type="range" min="0" max="25" step="0.1" value="0" aria-label="Rear left motor torque">
                     <span class="scale-label">0</span>
                 </div>
-                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+                <div class="wheel-power">
+                    <label class="control-label" for="power-rl">Power limit</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-power-slider" id="power-rl" type="range" min="0" max="30" step="1" value="0">
+                        <span class="power-readout"><output class="wheel-power-value" for="power-rl">0</output><small>kW</small></span>
+                    </div>
+                </div>
+                <div class="wheel-power wheel-regen">
+                    <label class="control-label" for="regen-pct-rl">Regen share</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-regen-slider" id="regen-pct-rl" type="range" min="0" max="100" step="1" value="100">
+                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-rl">100</output><small>%</small></span>
+                    </div>
+                </div>
             </article>
 
             <article class="motor-card rear-right" data-motor="rr">
@@ -108,14 +147,27 @@
                 </header>
                 <div class="readout">
                     <output class="motor-value" for="motor-rr">0.0</output>
-                    <span class="value-caption">DRIVE · Nm</span>
+                    <span class="value-caption">DRIVE</span>
                 </div>
                 <div class="slider-area">
-                    <span class="scale-label">20</span>
-                    <input class="motor-slider" id="motor-rr" type="range" min="0" max="20" step="0.1" value="0" aria-label="Rear right motor torque in newton-metres">
+                    <span class="scale-label">25</span>
+                    <input class="motor-slider" id="motor-rr" type="range" min="0" max="25" step="0.1" value="0" aria-label="Rear right motor torque">
                     <span class="scale-label">0</span>
                 </div>
-                <button class="regen-toggle" type="button" aria-pressed="false">Regen off</button>
+                <div class="wheel-power">
+                    <label class="control-label" for="power-rr">Power limit</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-power-slider" id="power-rr" type="range" min="0" max="30" step="1" value="0">
+                        <span class="power-readout"><output class="wheel-power-value" for="power-rr">0</output><small>kW</small></span>
+                    </div>
+                </div>
+                <div class="wheel-power wheel-regen">
+                    <label class="control-label" for="regen-pct-rr">Regen share</label>
+                    <div class="power-row">
+                        <input class="power-slider wheel-regen-slider" id="regen-pct-rr" type="range" min="0" max="100" step="1" value="100">
+                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-rr">100</output><small>%</small></span>
+                    </div>
+                </div>
             </article>
         </section>
 

@@ -1,15 +1,18 @@
 const cards = Array.from(document.querySelectorAll('.motor-card'));
 const sliders = cards.map((card) => card.querySelector('.motor-slider'));
 const previewStatus = document.getElementById('preview-status');
-const regenMaster = document.getElementById('regen-master');
-const regenMasterState = document.getElementById('regen-master-state');
-const powerSlider = document.getElementById('power-limit');
-const powerValue = document.getElementById('power-value');
+const regenSlider = document.getElementById('regen-torque');
+const regenValue = document.getElementById('regen-value');
+const regenPanel = regenSlider.closest('.master-regen');
+const powerSliders = cards.map((card) => card.querySelector('.wheel-power-slider'));
+const powerTotal = document.getElementById('power-total');
+const powerTotalFill = document.getElementById('power-total-fill');
+const powerPanel = powerTotal.closest('.master-power');
+const POWER_TOTAL_MAX_KW = 80;
 const transmissionToggle = document.getElementById('transmission-toggle');
 const transmissionStatus = document.getElementById('transmission-status');
 const transmissionDetail = document.getElementById('transmission-detail');
 const transmissionDot = document.getElementById('transmission-dot');
-const regen = { fl: false, fr: false, rl: false, rr: false };
 let transmissionEnabled = false;
 let enablePending = false;
 let heartbeatPending = false;
@@ -19,7 +22,7 @@ function wheelName(card) {
     return card.querySelector('h2').textContent;
 }
 
-function formatNm(value) {
+function formatTorque(value) {
     return Number(value).toFixed(1);
 }
 
@@ -27,8 +30,29 @@ function motorValues() {
     return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.motor-slider').value)]));
 }
 
-function allTorqueZero() {
+function powerLimits() {
+    return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.wheel-power-slider').value)]));
+}
+
+function regenPercents() {
+    return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.wheel-regen-slider').value)]));
+}
+
+function powerLimitTotal() {
+    return powerSliders.reduce((sum, slider) => sum + Number(slider.value), 0);
+}
+
+function regenTorque() {
+    // 0 or negative; normalise -0 so the server and display never see "-0.0".
+    return Number(regenSlider.value) || 0;
+}
+
+function allDriveZero() {
     return sliders.every((slider) => Number(slider.value) === 0);
+}
+
+function allTorqueZero() {
+    return allDriveZero() && regenTorque() === 0;
 }
 
 function setFill(slider) {
@@ -40,36 +64,35 @@ function setFill(slider) {
 function renderCard(card) {
     const slider = card.querySelector('.motor-slider');
     const value = Number(slider.value);
-    const isRegen = regen[card.dataset.motor];
-    const toggle = card.querySelector('.regen-toggle');
+    const regen = regenTorque();
+    const isRegen = regen !== 0;
     setFill(slider);
     card.classList.toggle('is-regen', isRegen);
-    card.classList.toggle('is-active', value !== 0);
-    card.querySelector('.motor-value').value = isRegen && value ? `−${formatNm(value)}` : formatNm(value);
-    card.querySelector('.value-caption').textContent = isRegen ? 'REGEN · Nm' : 'DRIVE · Nm';
-    card.querySelector('.slider-area .scale-label').textContent = isRegen ? '−20' : '20';
-    toggle.textContent = isRegen ? 'Regen on' : 'Regen off';
-    toggle.setAttribute('aria-pressed', String(isRegen));
-    toggle.disabled = value !== 0;
-    toggle.title = value !== 0 ? 'Return this torque slider to zero to switch regen' : '';
+    card.classList.toggle('is-active', isRegen || value !== 0);
+    const regenShare = card.querySelector('.wheel-regen-slider');
+    const percent = Number(regenShare.value);
+    // While regen is applied each wheel is commanded its share of the regen torque, so show that.
+    const wheelRegen = -regen * percent / 100;
+    card.querySelector('.motor-value').value = isRegen ? (wheelRegen ? `−${formatTorque(wheelRegen)}` : formatTorque(0)) : formatTorque(value);
+    card.querySelector('.value-caption').textContent = isRegen ? `REGEN · ${percent}%` : 'DRIVE';
+    setFill(regenShare);
+    card.querySelector('.wheel-regen-value').value = regenShare.value;
+    slider.title = isRegen ? 'Regen overrides drive torque; return regen to zero to apply this slider' : '';
+    const power = card.querySelector('.wheel-power-slider');
+    setFill(power);
+    card.querySelector('.wheel-power-value').value = power.value;
 }
 
 function renderMasterControls() {
-    const unlocked = allTorqueZero();
-    const regenCount = Object.values(regen).filter(Boolean).length;
-    const masterState = regenCount === 0 ? 'false' : regenCount === 4 ? 'true' : 'mixed';
-    regenMaster.setAttribute('aria-checked', masterState);
-    regenMasterState.textContent = {
-        false: 'Off · drive torque',
-        true: 'On · negative torque',
-        mixed: `Mixed · ${regenCount} of 4 wheels`,
-    }[masterState];
-    regenMaster.disabled = !unlocked;
-    regenMaster.title = unlocked ? '' : 'Return all torque sliders to zero to use the master switch';
-    powerValue.value = powerSlider.value;
-    setFill(powerSlider);
-    powerSlider.disabled = !unlocked;
-    powerSlider.title = unlocked ? '' : 'Return all torque sliders to zero to change the power limit';
+    const regen = regenTorque();
+    regenValue.value = regen ? `−${formatTorque(-regen)}` : formatTorque(0);
+    // The fill grows from 0 on the right towards the minimum (-25) on the left.
+    regenSlider.style.setProperty('--f', String(regen / Number(regenSlider.min)));
+    regenPanel.classList.toggle('is-active', regen !== 0);
+    const total = powerLimitTotal();
+    powerTotal.value = String(total);
+    powerTotalFill.style.setProperty('--f', String(total / POWER_TOTAL_MAX_KW));
+    powerPanel.classList.toggle('is-full', total >= POWER_TOTAL_MAX_KW);
 }
 
 function renderAll() {
@@ -79,6 +102,7 @@ function renderAll() {
 
 function zeroSliders() {
     sliders.forEach((slider) => { slider.value = '0'; });
+    regenSlider.value = '0';
     renderAll();
 }
 
@@ -118,8 +142,9 @@ function enabledBody(heartbeat) {
         enabled: true,
         heartbeat,
         values: motorValues(),
-        regen: { ...regen },
-        power_limit: Number(powerSlider.value),
+        regen_torque: regenTorque(),
+        regen_percents: regenPercents(),
+        power_limits: powerLimits(),
     };
 }
 
@@ -149,14 +174,11 @@ async function sendHeartbeat() {
 
 async function enableTransmission() {
     if (!allTorqueZero()) {
-        window.alert('Set all four torque sliders to zero before enabling transmission.');
+        window.alert('Set all four torque sliders and the regen slider to zero before enabling transmission.');
         return;
     }
-    const regenWheels = cards.filter((card) => regen[card.dataset.motor]).map(wheelName);
-    const summary = [
-        `Power limit: ${powerSlider.value} kW`,
-        `Regen (negative torque): ${regenWheels.length ? regenWheels.join(', ') : 'none'}`,
-    ].join('\n');
+    const limits = cards.map((card) => `${card.querySelector('.motor-code').textContent} ${card.querySelector('.wheel-power-slider').value} kW`);
+    const summary = `Power limits: ${limits.join(', ')} (total ${powerLimitTotal()} of ${POWER_TOTAL_MAX_KW} kW)`;
     if (!window.confirm(`Enable CAN0 transmission to all four inverters?\n\n${summary}`)) return;
 
     enablePending = true;
@@ -198,38 +220,38 @@ transmissionToggle.addEventListener('click', () => {
     }
 });
 
-regenMaster.addEventListener('click', () => {
-    if (!allTorqueZero()) return;
-    // Off or mixed -> all on; all on -> all off.
-    const turnOn = !Object.values(regen).every(Boolean);
-    Object.keys(regen).forEach((wheel) => { regen[wheel] = turnOn; });
+regenSlider.addEventListener('input', () => {
     renderAll();
-    previewStatus.textContent = turnOn ? 'Regen on for all wheels (negative torque)' : 'Regen off for all wheels (drive torque)';
-});
-
-powerSlider.addEventListener('input', () => {
-    if (!allTorqueZero()) return;
-    renderMasterControls();
-    previewStatus.textContent = `Power limit ${powerSlider.value} kW for all wheels`;
+    const regen = regenTorque();
+    const torque = regen ? `−${formatTorque(-regen)} regen on all wheels, overriding drive` : 'Regen off · drive sliders apply';
+    previewStatus.textContent = transmissionEnabled ? `${torque} command` : `${torque} preview · transmission disabled`;
 });
 
 cards.forEach((card) => {
     const slider = card.querySelector('.motor-slider');
-    const wheel = card.dataset.motor;
+    const regenShare = card.querySelector('.wheel-regen-slider');
+    regenShare.addEventListener('input', () => {
+        renderCard(card);
+        previewStatus.textContent = `${wheelName(card)}: regen share ${regenShare.value}%`;
+    });
+    const power = card.querySelector('.wheel-power-slider');
+    power.addEventListener('input', () => {
+        // Keep the four limits within the total: this wheel gets at most what the others leave.
+        const others = powerLimitTotal() - Number(power.value);
+        const capped = Number(power.value) > POWER_TOTAL_MAX_KW - others;
+        if (capped) power.value = String(Math.max(0, POWER_TOTAL_MAX_KW - others));
+        renderCard(card);
+        renderMasterControls();
+        previewStatus.textContent = `${wheelName(card)}: power limit ${power.value} kW`
+            + (capped ? ` · capped, the four limits total ${POWER_TOTAL_MAX_KW} kW at most` : '');
+    });
     slider.addEventListener('input', () => {
         renderCard(card);
         renderMasterControls();
-        const torque = `${regen[wheel] ? '−' : ''}${formatNm(slider.value)} Nm`;
+        const torque = regenTorque() ? `${formatTorque(slider.value)} drive (overridden by regen)` : formatTorque(slider.value);
         previewStatus.textContent = transmissionEnabled
             ? `${wheelName(card)}: ${torque} command`
             : `${wheelName(card)}: ${torque} preview · transmission disabled`;
-    });
-    card.querySelector('.regen-toggle').addEventListener('click', () => {
-        if (Number(slider.value) !== 0) return;
-        regen[wheel] = !regen[wheel];
-        renderCard(card);
-        renderMasterControls();
-        previewStatus.textContent = `${wheelName(card)}: regen ${regen[wheel] ? 'on (negative torque)' : 'off (drive torque)'}`;
     });
 });
 
@@ -250,8 +272,19 @@ renderAll();
 fetch('/api/motor-test/status')
     .then((response) => response.json())
     .then(async (status) => {
-        // Regen always starts off on page load; only the power limit is restored.
-        if (Number.isInteger(status.power_limit)) powerSlider.value = String(status.power_limit);
+        // Torque and regen always start at zero on page load; power limits and regen shares are restored.
+        if (status.power_limits) {
+            cards.forEach((card) => {
+                const limit = status.power_limits[card.dataset.motor];
+                if (Number.isInteger(limit)) card.querySelector('.wheel-power-slider').value = String(limit);
+            });
+        }
+        if (status.regen_percents) {
+            cards.forEach((card) => {
+                const percent = status.regen_percents[card.dataset.motor];
+                if (Number.isInteger(percent)) card.querySelector('.wheel-regen-slider').value = String(percent);
+            });
+        }
         renderAll();
         if (status.enabled) {
             await postControl({ enabled: false });
