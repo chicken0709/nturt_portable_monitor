@@ -20,7 +20,7 @@
                 <span id="transmission-dot" class="status-dot"></span>
                 <div>
                     <strong id="transmission-status">Transmission disabled</strong>
-                    <small id="transmission-detail">CAN0 · 4 inverters · 10 ms frame period</small>
+                    <small id="transmission-detail">CAN0 · one motor · 10 ms frame period</small>
                 </div>
             </div>
             <button id="transmission-toggle" class="transmission-button" type="button" aria-pressed="false">Enable Transmission</button>
@@ -28,147 +28,64 @@
 
         <p class="safety-line">
             <strong>Safety</strong>
-            <span>Enable only with all torque at 0. Zero torque is sent on stop or if this page loses contact for 0.5&nbsp;s. Regen overrides drive: while it is applied, every wheel gets its regen percentage of the regen torque and the drive sliders are ignored. Regen and the power limits change immediately, even with torque applied. Each wheel's power limit is 0&ndash;30&nbsp;kW and the four together cannot exceed 80&nbsp;kW.</span>
+            <span>One motor at a time: only the selected inverter is enabled, the other three are sent disabled zero-torque frames. Enable only with torque and regen at 0. Zero torque is sent on stop or if this page loses contact for 0.5&nbsp;s. Regen overrides drive. Regen and the power limit change immediately, even with torque applied. Stop transmission to switch motors.</span>
         </p>
 
-        <section class="master-controls" aria-label="Controls for all four motors">
-            <div class="master-regen">
-                <label class="control-label" for="regen-torque">Regen · all wheels</label>
-                <div class="power-row">
-                    <input id="regen-torque" class="regen-slider" type="range" min="-25" max="0" step="0.1" value="0">
-                    <span class="power-readout regen-readout"><output id="regen-value" for="regen-torque">0.0</output></span>
-                </div>
-            </div>
-            <div class="master-power">
-                <span class="control-label">Power limit · total</span>
-                <div class="power-row">
-                    <div class="power-total-bar"><span id="power-total-fill"></span></div>
-                    <span class="power-readout"><output id="power-total">0</output><small>/ 80 kW</small></span>
-                </div>
-            </div>
-            <button id="zero-all" class="reset-button" type="button">Zero all torque</button>
-        </section>
-
-        <section class="motor-grid" aria-label="Four motor controls">
-            <article class="motor-card front-left" data-motor="fl">
+        <section class="motor-layout">
+            <article class="motor-card" id="motor-card" aria-label="Selected motor controls">
                 <header class="motor-card-header">
-                    <span class="motor-code">FL</span>
-                    <h2>Front Left</h2>
+                    <label class="control-label" for="motor-select">Motor</label>
+                    <select id="motor-select" class="motor-select">
+                        <option value="fl" data-code="FL">Front Left</option>
+                        <option value="fr" data-code="FR">Front Right</option>
+                        <option value="rl" data-code="RL" data-rear>Rear Left</option>
+                        <option value="rr" data-code="RR" data-rear>Rear Right</option>
+                    </select>
                 </header>
-                <div class="readout">
-                    <output class="motor-value" for="motor-fl">0.0</output>
-                    <span class="value-caption">DRIVE</span>
-                </div>
-                <div class="slider-area">
-                    <span class="scale-label">25</span>
-                    <input class="motor-slider" id="motor-fl" type="range" min="0" max="25" step="0.1" value="0" aria-label="Front left motor torque">
-                    <span class="scale-label">0</span>
-                </div>
-                <div class="wheel-power">
-                    <label class="control-label" for="power-fl">Power limit</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-power-slider" id="power-fl" type="range" min="0" max="30" step="1" value="0">
-                        <span class="power-readout"><output class="wheel-power-value" for="power-fl">0</output><small>kW</small></span>
+                <div class="drive-area">
+                    <div class="slider-area">
+                        <span class="scale-label">25</span>
+                        <input class="motor-slider" id="motor-torque" type="range" min="0" max="25" step="0.1" value="0" aria-label="Drive torque">
+                        <span class="scale-label">0</span>
+                    </div>
+                    <div class="readout">
+                        <output id="motor-value" class="motor-value" for="motor-torque regen-torque">0.0</output>
+                        <span id="value-caption" class="value-caption">DRIVE</span>
                     </div>
                 </div>
-                <div class="wheel-power wheel-regen">
-                    <label class="control-label" for="regen-pct-fl">Regen share</label>
+                <div class="card-control card-regen">
+                    <label class="control-label" for="regen-torque">Regen</label>
                     <div class="power-row">
-                        <input class="power-slider wheel-regen-slider" id="regen-pct-fl" type="range" min="0" max="100" step="1" value="100">
-                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-fl">100</output><small>%</small></span>
+                        <input id="regen-torque" class="regen-slider" type="range" min="-25" max="0" step="0.1" value="0">
+                        <span class="power-readout"><output id="regen-value" for="regen-torque">0.0</output></span>
                     </div>
                 </div>
+                <div class="card-control">
+                    <label class="control-label" for="power-limit">Power limit</label>
+                    <div class="power-row">
+                        <input id="power-limit" class="power-slider" type="range" min="0" max="30" step="1" value="0">
+                        <span class="power-readout"><output id="power-value" for="power-limit">0</output><small>kW</small></span>
+                    </div>
+                </div>
+                <button id="zero-all" class="reset-button" type="button">Zero torque</button>
             </article>
 
-            <article class="motor-card front-right" data-motor="fr">
-                <header class="motor-card-header">
-                    <span class="motor-code">FR</span>
-                    <h2>Front Right</h2>
-                </header>
-                <div class="readout">
-                    <output class="motor-value" for="motor-fr">0.0</output>
-                    <span class="value-caption">DRIVE</span>
-                </div>
-                <div class="slider-area">
-                    <span class="scale-label">25</span>
-                    <input class="motor-slider" id="motor-fr" type="range" min="0" max="25" step="0.1" value="0" aria-label="Front right motor torque">
-                    <span class="scale-label">0</span>
-                </div>
-                <div class="wheel-power">
-                    <label class="control-label" for="power-fr">Power limit</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-power-slider" id="power-fr" type="range" min="0" max="30" step="1" value="0">
-                        <span class="power-readout"><output class="wheel-power-value" for="power-fr">0</output><small>kW</small></span>
-                    </div>
-                </div>
-                <div class="wheel-power wheel-regen">
-                    <label class="control-label" for="regen-pct-fr">Regen share</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-regen-slider" id="regen-pct-fr" type="range" min="0" max="100" step="1" value="100">
-                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-fr">100</output><small>%</small></span>
-                    </div>
-                </div>
-            </article>
-
-            <article class="motor-card rear-left" data-motor="rl">
-                <header class="motor-card-header">
-                    <span class="motor-code">RL</span>
-                    <h2>Rear Left</h2>
-                </header>
-                <div class="readout">
-                    <output class="motor-value" for="motor-rl">0.0</output>
-                    <span class="value-caption">DRIVE</span>
-                </div>
-                <div class="slider-area">
-                    <span class="scale-label">25</span>
-                    <input class="motor-slider" id="motor-rl" type="range" min="0" max="25" step="0.1" value="0" aria-label="Rear left motor torque">
-                    <span class="scale-label">0</span>
-                </div>
-                <div class="wheel-power">
-                    <label class="control-label" for="power-rl">Power limit</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-power-slider" id="power-rl" type="range" min="0" max="30" step="1" value="0">
-                        <span class="power-readout"><output class="wheel-power-value" for="power-rl">0</output><small>kW</small></span>
-                    </div>
-                </div>
-                <div class="wheel-power wheel-regen">
-                    <label class="control-label" for="regen-pct-rl">Regen share</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-regen-slider" id="regen-pct-rl" type="range" min="0" max="100" step="1" value="100">
-                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-rl">100</output><small>%</small></span>
-                    </div>
-                </div>
-            </article>
-
-            <article class="motor-card rear-right" data-motor="rr">
-                <header class="motor-card-header">
-                    <span class="motor-code">RR</span>
-                    <h2>Rear Right</h2>
-                </header>
-                <div class="readout">
-                    <output class="motor-value" for="motor-rr">0.0</output>
-                    <span class="value-caption">DRIVE</span>
-                </div>
-                <div class="slider-area">
-                    <span class="scale-label">25</span>
-                    <input class="motor-slider" id="motor-rr" type="range" min="0" max="25" step="0.1" value="0" aria-label="Rear right motor torque">
-                    <span class="scale-label">0</span>
-                </div>
-                <div class="wheel-power">
-                    <label class="control-label" for="power-rr">Power limit</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-power-slider" id="power-rr" type="range" min="0" max="30" step="1" value="0">
-                        <span class="power-readout"><output class="wheel-power-value" for="power-rr">0</output><small>kW</small></span>
-                    </div>
-                </div>
-                <div class="wheel-power wheel-regen">
-                    <label class="control-label" for="regen-pct-rr">Regen share</label>
-                    <div class="power-row">
-                        <input class="power-slider wheel-regen-slider" id="regen-pct-rr" type="range" min="0" max="100" step="1" value="100">
-                        <span class="power-readout"><output class="wheel-regen-value" for="regen-pct-rr">100</output><small>%</small></span>
-                    </div>
-                </div>
-            </article>
+            <section class="chart-stack" aria-label="Feedback from the selected motor">
+                <article class="chart-panel">
+                    <header class="chart-header">
+                        <h2><span class="chart-motor">FL</span> Motor speed</h2>
+                        <span class="chart-readout"><output id="rpm-value">—</output><small>RPM</small></span>
+                    </header>
+                    <div class="chart-body"><canvas id="rpm-chart" aria-label="Motor speed over the last 30 seconds" role="img"></canvas></div>
+                </article>
+                <article class="chart-panel">
+                    <header class="chart-header">
+                        <h2><span class="chart-motor">FL</span> Torque feedback</h2>
+                        <span class="chart-readout"><output id="torque-fb-value">—</output><small>Nm</small></span>
+                    </header>
+                    <div class="chart-body"><canvas id="torque-chart" aria-label="Torque feedback over the last 30 seconds" role="img"></canvas></div>
+                </article>
+            </section>
         </section>
 
         <footer class="status-bar">

@@ -1,45 +1,50 @@
-const cards = Array.from(document.querySelectorAll('.motor-card'));
-const sliders = cards.map((card) => card.querySelector('.motor-slider'));
-const previewStatus = document.getElementById('preview-status');
+const motorSelect = document.getElementById('motor-select');
+const motorCard = document.getElementById('motor-card');
+const torqueSlider = document.getElementById('motor-torque');
+const motorValue = document.getElementById('motor-value');
+const valueCaption = document.getElementById('value-caption');
 const regenSlider = document.getElementById('regen-torque');
 const regenValue = document.getElementById('regen-value');
-const regenPanel = regenSlider.closest('.master-regen');
-const powerSliders = cards.map((card) => card.querySelector('.wheel-power-slider'));
-const powerTotal = document.getElementById('power-total');
-const powerTotalFill = document.getElementById('power-total-fill');
-const powerPanel = powerTotal.closest('.master-power');
-const POWER_TOTAL_MAX_KW = 80;
+const regenPanel = regenSlider.closest('.card-regen');
+const powerSlider = document.getElementById('power-limit');
+const powerValue = document.getElementById('power-value');
+const previewStatus = document.getElementById('preview-status');
 const transmissionToggle = document.getElementById('transmission-toggle');
 const transmissionStatus = document.getElementById('transmission-status');
 const transmissionDetail = document.getElementById('transmission-detail');
 const transmissionDot = document.getElementById('transmission-dot');
+const rpmValue = document.getElementById('rpm-value');
+const torqueFbValue = document.getElementById('torque-fb-value');
+
+// Inverter numbers in the /ws broadcast (INV1-4 = FL, FR, RL, RR).
+const INVERTER_INDEX = { fl: 1, fr: 2, rl: 3, rr: 4 };
+// Power limits are remembered per motor so switching back restores the last one used.
+const powerLimits = { fl: 0, fr: 0, rl: 0, rr: 0 };
+const FEEDBACK_STALE_S = 1;
+
 let transmissionEnabled = false;
 let enablePending = false;
 let heartbeatPending = false;
 let heartbeatTimer = null;
 
-function wheelName(card) {
-    return card.querySelector('h2').textContent;
+function selectedMotor() {
+    return motorSelect.value;
+}
+
+function selectedOption() {
+    return motorSelect.selectedOptions[0];
+}
+
+function motorName() {
+    return selectedOption().textContent;
+}
+
+function motorCode() {
+    return selectedOption().dataset.code;
 }
 
 function formatTorque(value) {
     return Number(value).toFixed(1);
-}
-
-function motorValues() {
-    return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.motor-slider').value)]));
-}
-
-function powerLimits() {
-    return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.wheel-power-slider').value)]));
-}
-
-function regenPercents() {
-    return Object.fromEntries(cards.map((card) => [card.dataset.motor, Number(card.querySelector('.wheel-regen-slider').value)]));
-}
-
-function powerLimitTotal() {
-    return powerSliders.reduce((sum, slider) => sum + Number(slider.value), 0);
 }
 
 function regenTorque() {
@@ -47,76 +52,55 @@ function regenTorque() {
     return Number(regenSlider.value) || 0;
 }
 
-function allDriveZero() {
-    return sliders.every((slider) => Number(slider.value) === 0);
-}
-
 function allTorqueZero() {
-    return allDriveZero() && regenTorque() === 0;
+    return Number(torqueSlider.value) === 0 && regenTorque() === 0;
 }
 
-function setFill(slider) {
+function setFill(slider, fraction) {
     const min = Number(slider.min);
     const max = Number(slider.max);
-    slider.style.setProperty('--f', String((Number(slider.value) - min) / (max - min)));
+    slider.style.setProperty('--f', String(fraction ?? (Number(slider.value) - min) / (max - min)));
 }
 
-function renderCard(card) {
-    const slider = card.querySelector('.motor-slider');
-    const value = Number(slider.value);
+function render() {
+    const drive = Number(torqueSlider.value);
     const regen = regenTorque();
     const isRegen = regen !== 0;
-    setFill(slider);
-    card.classList.toggle('is-regen', isRegen);
-    card.classList.toggle('is-active', isRegen || value !== 0);
-    const regenShare = card.querySelector('.wheel-regen-slider');
-    const percent = Number(regenShare.value);
-    // While regen is applied each wheel is commanded its share of the regen torque, so show that.
-    const wheelRegen = -regen * percent / 100;
-    card.querySelector('.motor-value').value = isRegen ? (wheelRegen ? `−${formatTorque(wheelRegen)}` : formatTorque(0)) : formatTorque(value);
-    card.querySelector('.value-caption').textContent = isRegen ? `REGEN · ${percent}%` : 'DRIVE';
-    setFill(regenShare);
-    card.querySelector('.wheel-regen-value').value = regenShare.value;
-    slider.title = isRegen ? 'Regen overrides drive torque; return regen to zero to apply this slider' : '';
-    const power = card.querySelector('.wheel-power-slider');
-    setFill(power);
-    card.querySelector('.wheel-power-value').value = power.value;
-}
-
-function renderMasterControls() {
-    const regen = regenTorque();
-    regenValue.value = regen ? `−${formatTorque(-regen)}` : formatTorque(0);
-    // The fill grows from 0 on the right towards the minimum (-25) on the left.
-    regenSlider.style.setProperty('--f', String(regen / Number(regenSlider.min)));
-    regenPanel.classList.toggle('is-active', regen !== 0);
-    const total = powerLimitTotal();
-    powerTotal.value = String(total);
-    powerTotalFill.style.setProperty('--f', String(total / POWER_TOTAL_MAX_KW));
-    powerPanel.classList.toggle('is-full', total >= POWER_TOTAL_MAX_KW);
-}
-
-function renderAll() {
-    cards.forEach(renderCard);
-    renderMasterControls();
+    setFill(torqueSlider);
+    // The regen fill grows from 0 on the right towards the minimum (-25) on the left.
+    setFill(regenSlider, regen / Number(regenSlider.min));
+    setFill(powerSlider);
+    motorCard.classList.toggle('is-rear', 'rear' in selectedOption().dataset);
+    motorCard.classList.toggle('is-regen', isRegen);
+    motorCard.classList.toggle('is-active', isRegen || drive !== 0);
+    regenPanel.classList.toggle('is-active', isRegen);
+    motorValue.value = isRegen ? `−${formatTorque(-regen)}` : formatTorque(drive);
+    valueCaption.textContent = isRegen ? 'REGEN' : 'DRIVE';
+    regenValue.value = isRegen ? `−${formatTorque(-regen)}` : formatTorque(0);
+    powerValue.value = powerSlider.value;
+    torqueSlider.title = isRegen ? 'Regen overrides drive torque; return regen to zero to apply this slider' : '';
+    document.querySelectorAll('.chart-motor').forEach((el) => { el.textContent = motorCode(); });
 }
 
 function zeroSliders() {
-    sliders.forEach((slider) => { slider.value = '0'; });
+    torqueSlider.value = '0';
     regenSlider.value = '0';
-    renderAll();
+    render();
 }
 
 function setTransmissionUi(enabled, status = '') {
     transmissionEnabled = enabled;
+    motorSelect.disabled = enabled;
+    motorSelect.title = enabled ? 'Stop transmission to switch motors' : '';
     transmissionToggle.textContent = enabled ? 'STOP' : 'Enable Transmission';
     transmissionToggle.setAttribute('aria-label', enabled ? 'Stop transmission' : 'Enable transmission');
     document.body.classList.toggle('is-live', enabled);
     transmissionToggle.classList.toggle('is-enabled', enabled);
     transmissionToggle.setAttribute('aria-pressed', String(enabled));
-    transmissionStatus.textContent = enabled ? 'CAN0 transmission enabled' : 'Transmission disabled';
+    transmissionStatus.textContent = enabled ? `CAN0 transmission to ${motorCode()} enabled` : 'Transmission disabled';
     transmissionDetail.textContent = status || (enabled
-        ? '4 inverters · 10 ms frame period · zero torque on timeout'
-        : 'CAN0 · 4 inverters · 10 ms frame period');
+        ? `${motorName()} · 10 ms frame period · zero torque on timeout`
+        : 'CAN0 · one motor · 10 ms frame period');
     transmissionDot.classList.toggle('is-enabled', enabled);
 }
 
@@ -141,10 +125,10 @@ function enabledBody(heartbeat) {
     return {
         enabled: true,
         heartbeat,
-        values: motorValues(),
+        motor: selectedMotor(),
+        torque: Number(torqueSlider.value),
         regen_torque: regenTorque(),
-        regen_percents: regenPercents(),
-        power_limits: powerLimits(),
+        power_limit: Number(powerSlider.value),
     };
 }
 
@@ -174,19 +158,19 @@ async function sendHeartbeat() {
 
 async function enableTransmission() {
     if (!allTorqueZero()) {
-        window.alert('Set all four torque sliders and the regen slider to zero before enabling transmission.');
+        window.alert('Set the torque and regen sliders to zero before enabling transmission.');
         return;
     }
-    const limits = cards.map((card) => `${card.querySelector('.motor-code').textContent} ${card.querySelector('.wheel-power-slider').value} kW`);
-    const summary = `Power limits: ${limits.join(', ')} (total ${powerLimitTotal()} of ${POWER_TOTAL_MAX_KW} kW)`;
-    if (!window.confirm(`Enable CAN0 transmission to all four inverters?\n\n${summary}`)) return;
+    const summary = `Power limit: ${powerSlider.value} kW\nThe other three inverters are sent disabled zero-torque frames.`;
+    if (!window.confirm(`Enable CAN0 transmission to ${motorName()} (${motorCode()})?\n\n${summary}`)) return;
 
     enablePending = true;
     transmissionToggle.disabled = true;
+    motorSelect.disabled = true;
     try {
         const result = await postControl(enabledBody(false));
         setTransmissionUi(true, result.status);
-        previewStatus.textContent = 'Sending zero-torque commands; raise a slider to request torque';
+        previewStatus.textContent = `${motorName()}: sending zero torque; raise the slider to request torque`;
         heartbeatTimer = setInterval(sendHeartbeat, 100);
     } catch (error) {
         setTransmissionUi(false, 'Transmission could not be enabled');
@@ -212,6 +196,10 @@ async function disableTransmission() {
     }
 }
 
+function commandPrefix() {
+    return transmissionEnabled ? 'command' : 'preview · transmission disabled';
+}
+
 transmissionToggle.addEventListener('click', () => {
     if (transmissionEnabled) {
         disableTransmission();
@@ -220,45 +208,39 @@ transmissionToggle.addEventListener('click', () => {
     }
 });
 
-regenSlider.addEventListener('input', () => {
-    renderAll();
-    const regen = regenTorque();
-    const torque = regen ? `−${formatTorque(-regen)} regen on all wheels, overriding drive` : 'Regen off · drive sliders apply';
-    previewStatus.textContent = transmissionEnabled ? `${torque} command` : `${torque} preview · transmission disabled`;
+motorSelect.addEventListener('change', () => {
+    // The dropdown is disabled while transmitting; this only runs with transmission off.
+    zeroSliders();
+    powerSlider.value = String(powerLimits[selectedMotor()]);
+    render();
+    setTransmissionUi(false);
+    charts.forEach((chart) => chart.clear());
+    previewStatus.textContent = `${motorName()} selected · transmission disabled`;
 });
 
-cards.forEach((card) => {
-    const slider = card.querySelector('.motor-slider');
-    const regenShare = card.querySelector('.wheel-regen-slider');
-    regenShare.addEventListener('input', () => {
-        renderCard(card);
-        previewStatus.textContent = `${wheelName(card)}: regen share ${regenShare.value}%`;
-    });
-    const power = card.querySelector('.wheel-power-slider');
-    power.addEventListener('input', () => {
-        // Keep the four limits within the total: this wheel gets at most what the others leave.
-        const others = powerLimitTotal() - Number(power.value);
-        const capped = Number(power.value) > POWER_TOTAL_MAX_KW - others;
-        if (capped) power.value = String(Math.max(0, POWER_TOTAL_MAX_KW - others));
-        renderCard(card);
-        renderMasterControls();
-        previewStatus.textContent = `${wheelName(card)}: power limit ${power.value} kW`
-            + (capped ? ` · capped, the four limits total ${POWER_TOTAL_MAX_KW} kW at most` : '');
-    });
-    slider.addEventListener('input', () => {
-        renderCard(card);
-        renderMasterControls();
-        const torque = regenTorque() ? `${formatTorque(slider.value)} drive (overridden by regen)` : formatTorque(slider.value);
-        previewStatus.textContent = transmissionEnabled
-            ? `${wheelName(card)}: ${torque} command`
-            : `${wheelName(card)}: ${torque} preview · transmission disabled`;
-    });
+torqueSlider.addEventListener('input', () => {
+    render();
+    const torque = regenTorque() ? `${formatTorque(torqueSlider.value)} drive (overridden by regen)` : formatTorque(torqueSlider.value);
+    previewStatus.textContent = `${motorName()}: ${torque} ${commandPrefix()}`;
+});
+
+regenSlider.addEventListener('input', () => {
+    render();
+    const regen = regenTorque();
+    const torque = regen ? `−${formatTorque(-regen)} regen, overriding drive` : 'Regen off · drive slider applies';
+    previewStatus.textContent = `${motorName()}: ${torque} ${commandPrefix()}`;
+});
+
+powerSlider.addEventListener('input', () => {
+    powerLimits[selectedMotor()] = Number(powerSlider.value);
+    render();
+    previewStatus.textContent = `${motorName()}: power limit ${powerSlider.value} kW`;
 });
 
 document.getElementById('zero-all').addEventListener('click', () => {
     zeroSliders();
     previewStatus.textContent = transmissionEnabled
-        ? 'Zero-torque commands being sent to all motors'
+        ? `Zero-torque commands being sent to ${motorName()}`
         : 'Torque sliders reset to zero · transmission disabled';
 });
 
@@ -267,25 +249,263 @@ window.addEventListener('pagehide', () => {
     postControl({ enabled: false }, true).catch(() => {});
 });
 
-renderAll();
+// ---------------------------------------------------------------------------
+// Live feedback charts: a rolling window of one value, drawn on a canvas.
+// ---------------------------------------------------------------------------
+
+const CHART_WINDOW_MS = 30000;
+const CHART_TEXT = '#a1a1aa';
+const CHART_GRID = 'rgba(255, 255, 255, .07)';
+const CHART_ZERO = 'rgba(255, 255, 255, .22)';
+
+function niceStep(span, targetTicks) {
+    const raw = span / targetTicks;
+    const magnitude = 10 ** Math.floor(Math.log10(raw));
+    const residual = raw / magnitude;
+    const nice = residual >= 5 ? 10 : residual >= 2 ? 5 : residual >= 1 ? 2 : 1;
+    return nice * magnitude;
+}
+
+class LiveChart {
+    constructor(canvas, { decimals, minSpan, unit }) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        this.decimals = decimals;
+        this.minSpan = minSpan;
+        this.unit = unit;
+        this.points = []; // { t: ms, v: number | null }, null breaks the line
+        this.hoverX = null;
+        this.color = '#38bdf8';
+        new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+        canvas.addEventListener('pointermove', (event) => {
+            this.hoverX = event.offsetX;
+            this.draw();
+        });
+        canvas.addEventListener('pointerleave', () => {
+            this.hoverX = null;
+            this.draw();
+        });
+    }
+
+    resize() {
+        const { width, height } = this.canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        this.width = width;
+        this.height = height;
+        this.canvas.width = Math.round(width * dpr);
+        this.canvas.height = Math.round(height * dpr);
+        this.canvas.style.width = `${width}px`;
+        this.canvas.style.height = `${height}px`;
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.draw();
+    }
+
+    clear() {
+        this.points = [];
+        this.draw();
+    }
+
+    push(t, v) {
+        // Only one null in a row is needed to break the line.
+        if (v === null && this.points.length && this.points[this.points.length - 1].v === null) return;
+        this.points.push({ t, v });
+        const cutoff = t - CHART_WINDOW_MS;
+        while (this.points.length > 1 && this.points[1].t < cutoff) this.points.shift();
+    }
+
+    range() {
+        const values = this.points.filter((p) => p.v !== null).map((p) => p.v);
+        let lo = Math.min(0, ...values);
+        let hi = Math.max(0, ...values);
+        if (hi - lo < this.minSpan) {
+            // Keep a fixed minimum span, anchored on zero when the data is one-signed.
+            if (lo < 0 && hi > 0) {
+                const pad = (this.minSpan - (hi - lo)) / 2;
+                lo -= pad;
+                hi += pad;
+            } else if (lo < 0) {
+                lo = hi - this.minSpan;
+            } else {
+                hi = lo + this.minSpan;
+            }
+        }
+        const step = niceStep(hi - lo, 4);
+        return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
+    }
+
+    draw() {
+        const { ctx, width: w, height: h } = this;
+        if (!w || !h) return;
+        ctx.clearRect(0, 0, w, h);
+        const pad = { left: 52, right: 12, top: 8, bottom: 22 };
+        const plotW = w - pad.left - pad.right;
+        const plotH = h - pad.top - pad.bottom;
+        const now = performance.now();
+        const { lo, hi, step } = this.range();
+        const x = (t) => pad.left + plotW * (1 - (now - t) / CHART_WINDOW_MS);
+        const y = (v) => pad.top + plotH * (1 - (v - lo) / (hi - lo));
+
+        // Recessive grid and axis labels.
+        ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.fillStyle = CHART_TEXT;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 1;
+        for (let v = lo; v <= hi + step / 2; v += step) {
+            const yy = Math.round(y(v)) + 0.5;
+            ctx.strokeStyle = Math.abs(v) < step / 2 ? CHART_ZERO : CHART_GRID;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, yy);
+            ctx.lineTo(w - pad.right, yy);
+            ctx.stroke();
+            ctx.fillText(Math.abs(v) < step / 2 ? '0' : String(Number(v.toFixed(6))), pad.left - 8, yy);
+        }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        for (let s = 30; s >= 0; s -= 5) {
+            const xx = pad.left + plotW * (1 - s / 30);
+            ctx.textAlign = s === 30 ? 'left' : s === 0 ? 'right' : 'center';
+            ctx.fillText(s === 0 ? 'now' : `−${s}s`, xx, h - pad.bottom + 6);
+        }
+
+        // The series: a 2px line, broken where feedback was missing.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pad.left, pad.top - 2, plotW, plotH + 4);
+        ctx.clip();
+        ctx.strokeStyle = this.color;
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        let drawing = false;
+        for (const p of this.points) {
+            if (p.v === null) {
+                drawing = false;
+                continue;
+            }
+            if (drawing) ctx.lineTo(x(p.t), y(p.v));
+            else ctx.moveTo(x(p.t), y(p.v));
+            drawing = true;
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Hover: crosshair on the nearest sample with a value tooltip.
+        if (this.hoverX === null || this.hoverX < pad.left) return;
+        let nearest = null;
+        for (const p of this.points) {
+            if (p.v === null) continue;
+            if (!nearest || Math.abs(x(p.t) - this.hoverX) < Math.abs(x(nearest.t) - this.hoverX)) nearest = p;
+        }
+        if (!nearest) return;
+        const px = x(nearest.t);
+        const py = y(nearest.v);
+        ctx.strokeStyle = 'rgba(255, 255, 255, .3)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(px) + 0.5, pad.top);
+        ctx.lineTo(Math.round(px) + 0.5, pad.top + plotH);
+        ctx.stroke();
+        ctx.fillStyle = this.color;
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const label = `${nearest.v.toFixed(this.decimals)} ${this.unit} · −${((now - nearest.t) / 1000).toFixed(1)}s`;
+        ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        const tw = ctx.measureText(label).width + 16;
+        const tx = Math.min(Math.max(px - tw / 2, pad.left), w - pad.right - tw);
+        const ty = py - 34 < pad.top ? py + 12 : py - 34;
+        ctx.fillStyle = 'rgba(9, 9, 11, .92)';
+        ctx.strokeStyle = '#3f3f46';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, tw, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f4f4f5';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, tx + 8, ty + 12);
+    }
+}
+
+const rpmChart = new LiveChart(document.getElementById('rpm-chart'), { decimals: 0, minSpan: 500, unit: 'RPM' });
+const torqueChart = new LiveChart(document.getElementById('torque-chart'), { decimals: 1, minSpan: 10, unit: 'Nm' });
+const charts = [rpmChart, torqueChart];
+
+function chartColor() {
+    // Line colour follows the motor's accent: front blue, rear green.
+    return getComputedStyle(motorCard).getPropertyValue('--accent-line').trim() || '#38bdf8';
+}
+
+function setFeedbackReadout(output, value, decimals) {
+    output.value = value === null ? '—' : value.toFixed(decimals);
+    output.closest('.chart-panel').classList.toggle('is-stale', value === null);
+}
+
+function handleBroadcast(data) {
+    const inverter = data.inverters?.[INVERTER_INDEX[selectedMotor()]];
+    // Feedback counts as live only while the bus is up and this inverter reported within the last second.
+    const fresh = Boolean(
+        inverter && data.vehicle_connected && inverter.last_update && data.last_data_time
+        && data.last_data_time - inverter.last_update <= FEEDBACK_STALE_S,
+    );
+    const rpm = fresh && Number.isFinite(inverter.speed) ? inverter.speed : null;
+    const torque = fresh && Number.isFinite(inverter.torque) ? inverter.torque : null;
+    const t = performance.now();
+    rpmChart.push(t, rpm);
+    torqueChart.push(t, torque);
+    setFeedbackReadout(rpmValue, rpm, 0);
+    setFeedbackReadout(torqueFbValue, torque, 1);
+}
+
+function drawCharts() {
+    const color = chartColor();
+    charts.forEach((chart) => {
+        chart.color = color;
+        chart.draw();
+    });
+    requestAnimationFrame(drawCharts);
+}
+
+function connectFeedback() {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    ws.addEventListener('message', (event) => {
+        try {
+            handleBroadcast(JSON.parse(event.data));
+        } catch {
+            // Ignore malformed frames; the next broadcast arrives within 50 ms.
+        }
+    });
+    ws.addEventListener('close', () => {
+        handleBroadcast({});
+        setTimeout(connectFeedback, 1000);
+    });
+}
+
+render();
+requestAnimationFrame(drawCharts);
+connectFeedback();
 
 fetch('/api/motor-test/status')
     .then((response) => response.json())
     .then(async (status) => {
-        // Torque and regen always start at zero on page load; power limits and regen shares are restored.
+        // Torque and regen always start at zero on page load; the selected motor and power limits are restored.
         if (status.power_limits) {
-            cards.forEach((card) => {
-                const limit = status.power_limits[card.dataset.motor];
-                if (Number.isInteger(limit)) card.querySelector('.wheel-power-slider').value = String(limit);
+            Object.keys(powerLimits).forEach((motor) => {
+                const limit = status.power_limits[motor];
+                if (Number.isInteger(limit)) powerLimits[motor] = limit;
             });
         }
-        if (status.regen_percents) {
-            cards.forEach((card) => {
-                const percent = status.regen_percents[card.dataset.motor];
-                if (Number.isInteger(percent)) card.querySelector('.wheel-regen-slider').value = String(percent);
-            });
-        }
-        renderAll();
+        if (status.motor in powerLimits) motorSelect.value = status.motor;
+        powerSlider.value = String(powerLimits[selectedMotor()]);
+        render();
+        setTransmissionUi(false);
         if (status.enabled) {
             await postControl({ enabled: false });
             previewStatus.textContent = 'Previous transmission stopped; confirm to enable again';

@@ -56,11 +56,9 @@ ADMINSHELL_SESSION_SECRET = os.environ.get(
 MOTOR_WHEELS = ("fl", "fr", "rl", "rr")
 MOTOR_FRAME_IDS = {"fl": 0x211, "fr": 0x212, "rl": 0x213, "rr": 0x214}
 MOTOR_MAX_TORQUE = 25.0  # Drive sliders run 0 to 25
-MOTOR_MAX_REGEN = 25.0  # Provisional: regen slider runs 0 to -25, applied to all four wheels
+MOTOR_MAX_REGEN = 25.0  # Provisional: regen slider runs 0 to -25
 MOTOR_TORQUE_RAW_PER_UNIT = 40  # CTRL_TRQ_CMD raw value = slider value x 40 (0.8 Nm per unit at the DBC's 0.02 Nm/LSB)
-MOTOR_REGEN_PERCENT_DEFAULT = 100  # Per-wheel share of the regen slider, 0-100 %
-MOTOR_POWER_LIMIT_MAX_KW = 30  # Per-wheel power limit slider range, 0 to 30 kW
-MOTOR_POWER_LIMIT_TOTAL_MAX_KW = 80  # The four wheels' limits together may not exceed this
+MOTOR_POWER_LIMIT_MAX_KW = 30  # Power limit slider range, 0 to 30 kW
 MOTOR_POWER_LIMIT_RAW_FULL_SCALE = 1000  # CTRL_POWER_LIMIT raw value: 0-30 kW mapped linearly to 0-1000
 
 # FastAPI app setup
@@ -99,11 +97,12 @@ class RemoteCANServer:
         self.can_buses = {}
         self.can_last_message_time = {"can0": None, "can1": None}
         self.can_reader_tasks = []
+        # One motor is tested at a time; the other three inverters are sent disabled zero-torque frames.
         self.motor_test_enabled = False
-        self.motor_test_values = dict.fromkeys(MOTOR_WHEELS, 0.0)
-        self.motor_test_regen_torque = 0.0  # 0 or negative; when negative, all wheels regen at this torque
-        self.motor_test_power_limits = dict.fromkeys(MOTOR_WHEELS, 0)  # kW per wheel
-        self.motor_test_regen_percents = dict.fromkeys(MOTOR_WHEELS, MOTOR_REGEN_PERCENT_DEFAULT)
+        self.motor_test_motor = MOTOR_WHEELS[0]
+        self.motor_test_torque = 0.0
+        self.motor_test_regen_torque = 0.0  # 0 or negative; when negative, the motor regens at this torque
+        self.motor_test_power_limits = dict.fromkeys(MOTOR_WHEELS, 0)  # kW, remembered per motor
         self.motor_test_last_update = None
         self.motor_test_status = "Transmission disabled"
         self.motor_test_error = ""
@@ -156,19 +155,17 @@ class RemoteCANServer:
                 await asyncio.sleep(0.1)
 
     def _reset_motor_test(self, status):
-        # Caller holds motor_test_lock. Power limits and regen percentages are kept so they can be reused.
+        # Caller holds motor_test_lock. The selected motor and power limits are kept so they can be reused.
         self.motor_test_enabled = False
-        self.motor_test_values = dict.fromkeys(MOTOR_WHEELS, 0.0)
+        self.motor_test_torque = 0.0
         self.motor_test_regen_torque = 0.0
         self.motor_test_last_update = None
         self.motor_test_status = status
 
     def _send_disabled_motor_frames(self):
-        self._send_motor_frames(
-            dict.fromkeys(MOTOR_WHEELS, 0.0), 0.0, dict.fromkeys(MOTOR_WHEELS, 0), dict.fromkeys(MOTOR_WHEELS, 0), enabled=False
-        )
+        self._send_motor_frames(None, 0.0, 0.0, 0)
 
-    async def set_motor_test_state(self, enabled, values=None, regen_torque=None, regen_percents=None, power_limits=None, heartbeat=False):
+    async def set_motor_test_state(self, enabled, motor=None, torque=None, regen_torque=None, power_limit=None, heartbeat=False):
         async with self.motor_test_lock:
             if not enabled:
                 was_enabled = self.motor_test_enabled
@@ -192,74 +189,51 @@ class RemoteCANServer:
                 raise RuntimeError("The motor control DBC could not be loaded.")
             if heartbeat and not self.motor_test_enabled:
                 raise RuntimeError("Transmission stopped. Press Enable Transmission to start it again.")
-            if not isinstance(values, dict):
-                raise ValueError("Torque values must be provided for all four wheels.")
+            if motor not in MOTOR_WHEELS:
+                raise ValueError(f"Motor must be one of {', '.join(w.upper() for w in MOTOR_WHEELS)}.")
+            if self.motor_test_enabled and motor != self.motor_test_motor:
+                raise ValueError("Stop transmission before switching to another motor.")
 
-            clean_values = {}
-            for wheel in MOTOR_WHEELS:
-                try:
-                    value = float(values.get(wheel, 0))
-                except (TypeError, ValueError) as error:
-                    raise ValueError(f"{wheel.upper()} torque must be a number from 0 to {MOTOR_MAX_TORQUE:g}.") from error
-                if not 0 <= value <= MOTOR_MAX_TORQUE:
-                    raise ValueError(f"{wheel.upper()} torque must be between 0 and {MOTOR_MAX_TORQUE:g}.")
-                clean_values[wheel] = value
+            if isinstance(torque, bool) or not isinstance(torque, (int, float)):
+                raise ValueError(f"Torque must be a number from 0 to {MOTOR_MAX_TORQUE:g}.")
+            torque = float(torque)
+            if not 0 <= torque <= MOTOR_MAX_TORQUE:
+                raise ValueError(f"Torque must be between 0 and {MOTOR_MAX_TORQUE:g}.")
             if isinstance(regen_torque, bool) or not isinstance(regen_torque, (int, float)):
                 raise ValueError(f"Regen torque must be a number from -{MOTOR_MAX_REGEN:g} to 0.")
             regen_torque = float(regen_torque)
             if not -MOTOR_MAX_REGEN <= regen_torque <= 0:
                 raise ValueError(f"Regen torque must be between -{MOTOR_MAX_REGEN:g} and 0.")
             regen_torque = regen_torque or 0.0  # normalise -0.0
-            if not isinstance(regen_percents, dict):
-                raise ValueError("Regen percentages must be provided for all four wheels.")
-            clean_regen_percents = {}
-            for wheel in MOTOR_WHEELS:
-                percent = regen_percents.get(wheel)
-                if (
-                    isinstance(percent, bool)
-                    or not isinstance(percent, (int, float))
-                    or percent != int(percent)
-                    or not 0 <= percent <= 100
-                ):
-                    raise ValueError(f"{wheel.upper()} regen percentage must be a whole number from 0 to 100.")
-                clean_regen_percents[wheel] = int(percent)
-
-            if not isinstance(power_limits, dict):
-                raise ValueError("Power limits must be provided for all four wheels.")
-            clean_power_limits = {}
-            for wheel in MOTOR_WHEELS:
-                limit = power_limits.get(wheel)
-                if (
-                    isinstance(limit, bool)
-                    or not isinstance(limit, (int, float))
-                    or limit != int(limit)
-                    or not 0 <= limit <= MOTOR_POWER_LIMIT_MAX_KW
-                ):
-                    raise ValueError(f"{wheel.upper()} power limit must be a whole number from 0 to {MOTOR_POWER_LIMIT_MAX_KW} kW.")
-                clean_power_limits[wheel] = int(limit)
-            if sum(clean_power_limits.values()) > MOTOR_POWER_LIMIT_TOTAL_MAX_KW:
-                raise ValueError(f"The four power limits together must not exceed {MOTOR_POWER_LIMIT_TOTAL_MAX_KW} kW.")
+            if (
+                isinstance(power_limit, bool)
+                or not isinstance(power_limit, (int, float))
+                or power_limit != int(power_limit)
+                or not 0 <= power_limit <= MOTOR_POWER_LIMIT_MAX_KW
+            ):
+                raise ValueError(f"Power limit must be a whole number from 0 to {MOTOR_POWER_LIMIT_MAX_KW} kW.")
 
             # Regen overrides drive (see _send_motor_frames); the power limit can change at any time.
-            all_zero = not any(clean_values.values()) and not regen_torque
-            if not self.motor_test_enabled and not all_zero:
-                raise ValueError("Set all torque sliders, including regen, to zero before enabling transmission.")
+            if not self.motor_test_enabled and (torque or regen_torque):
+                raise ValueError("Set torque and regen to zero before enabling transmission.")
 
-            self.motor_test_values = clean_values
+            self.motor_test_motor = motor
+            self.motor_test_torque = torque
             self.motor_test_regen_torque = regen_torque
-            self.motor_test_power_limits = clean_power_limits
-            self.motor_test_regen_percents = clean_regen_percents
+            self.motor_test_power_limits[motor] = int(power_limit)
             self.motor_test_last_update = time.monotonic()
             self.motor_test_enabled = True
-            self.motor_test_status = "Transmitting CAN0 motor commands"
+            self.motor_test_status = f"Transmitting CAN0 commands to {motor.upper()}"
             self.motor_test_error = ""
 
-    def _send_motor_frames(self, values, regen_torque, power_limits, regen_percents, enabled=True):
+    def _send_motor_frames(self, motor, torque, regen_torque, power_limit):
+        # Only `motor` is enabled; every other inverter (all four when motor is None) gets a disabled zero frame.
         bus = self.can_buses["can0"]
-        regen = regen_torque < 0
         for wheel, frame_id in MOTOR_FRAME_IDS.items():
-            # Regen overrides drive: while it is applied every wheel gets its percentage of the regen torque.
-            target_torque = regen_torque * regen_percents[wheel] / 100 if regen else values[wheel]
+            enabled = wheel == motor
+            regen = enabled and regen_torque < 0
+            # Regen overrides drive.
+            target_torque = (regen_torque if regen else torque) if enabled else 0.0
             # Signals are given as raw values (scaling=False); the other signals have a scale of 1.
             payload = self.decoder.db.encode_message(
                 frame_id,
@@ -268,7 +242,7 @@ class RemoteCANServer:
                     "CTRL_REGEN": int(regen),
                     "CTRL_FAULT_RESET": 0,
                     "CTRL_TRQ_CMD": round(target_torque * MOTOR_TORQUE_RAW_PER_UNIT),
-                    "CTRL_POWER_LIMIT": round(power_limits[wheel] * MOTOR_POWER_LIMIT_RAW_FULL_SCALE / MOTOR_POWER_LIMIT_MAX_KW),
+                    "CTRL_POWER_LIMIT": round(power_limit * MOTOR_POWER_LIMIT_RAW_FULL_SCALE / MOTOR_POWER_LIMIT_MAX_KW) if enabled else 0,
                 },
                 scaling=False,
                 strict=False,
@@ -294,10 +268,10 @@ class RemoteCANServer:
                 try:
                     await asyncio.to_thread(
                         self._send_motor_frames,
-                        dict(self.motor_test_values),
+                        self.motor_test_motor,
+                        self.motor_test_torque,
                         self.motor_test_regen_torque,
-                        dict(self.motor_test_power_limits),
-                        dict(self.motor_test_regen_percents),
+                        self.motor_test_power_limits[self.motor_test_motor],
                     )
                 except Exception as error:
                     self._reset_motor_test("Transmission stopped after a CAN error")
@@ -573,10 +547,10 @@ async def get_status():
 def _motor_test_snapshot():
     return {
         "enabled": can_server.motor_test_enabled,
-        "values": can_server.motor_test_values,
+        "motor": can_server.motor_test_motor,
+        "torque": can_server.motor_test_torque,
         "regen_torque": can_server.motor_test_regen_torque,
         "power_limits": can_server.motor_test_power_limits,
-        "regen_percents": can_server.motor_test_regen_percents,
         "status": can_server.motor_test_status,
         "error": can_server.motor_test_error,
     }
@@ -601,10 +575,10 @@ async def motor_test_control(request: Request):
         if enabled:
             await can_server.set_motor_test_state(
                 True,
-                payload.get("values"),
+                motor=payload.get("motor"),
+                torque=payload.get("torque"),
                 regen_torque=payload.get("regen_torque"),
-                regen_percents=payload.get("regen_percents"),
-                power_limits=payload.get("power_limits"),
+                power_limit=payload.get("power_limit"),
                 heartbeat=payload.get("heartbeat") is True,
             )
         else:

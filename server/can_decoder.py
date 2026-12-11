@@ -619,6 +619,7 @@ class CANDecoder:
         self.data_store['inverters'][inv_num]['status'] = (status_word1, status_word2) 
         self.data_store['inverters'][inv_num]['torque'] = feedback_torque
         self.data_store['inverters'][inv_num]['speed'] = speed
+        self.data_store['inverters'][inv_num]['last_update'] = time.time()
 
     def decode_inverter_state(self, decoded, inv_num):
         self.data_store['inverters'][inv_num]['dc_voltage'] = decoded.get('DCvolt')

@@ -66,17 +66,15 @@ body.is-live .can-status strong { color: #fca5a5; }
 .safety-line { display: flex; gap: 10px; align-items: baseline; margin: 0; color: var(--muted); font-size: 12px; }
 .safety-line strong { flex: none; color: #fbbf24; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
 
-/* Controls shared by all wheels */
 .control-label { display: block; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-.master-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 28px; padding: 12px 18px; border: 1px solid var(--panel-border); border-radius: 14px; background: var(--panel); }
 
-.power-row { display: flex; align-items: center; gap: 16px; margin-top: 4px; }
-.power-readout { flex: none; min-width: 92px; text-align: right; }
-.power-readout output { font: 800 28px var(--mono); }
+.power-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.power-readout { flex: none; min-width: 84px; text-align: right; }
+.power-readout output { font: 800 24px var(--mono); }
 .power-readout small { margin-left: 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
 
-.reset-button { min-height: 48px; padding: 0 18px; border: 1px solid #3f3f46; border-radius: 12px; background: #18181b; color: #e4e4e7; font-weight: 700; font-size: 13px; cursor: pointer; }
-.reset-button:hover { border-color: var(--drive-front); color: #fff; }
+.reset-button { width: 100%; min-height: 48px; padding: 0 18px; border: 1px solid #3f3f46; border-radius: 12px; background: #18181b; color: #e4e4e7; font-weight: 700; font-size: 13px; cursor: pointer; }
+.reset-button:hover { border-color: var(--accent); color: #fff; }
 
 /* Range inputs: custom track drawn as a filled stripe, large thumb for touch. */
 input[type="range"] { -webkit-appearance: none; appearance: none; margin: 0; background-color: transparent; background-repeat: no-repeat; background-position: center; touch-action: none; }
@@ -90,10 +88,9 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
 input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 
 .power-slider {
-    --accent: var(--drive-front);
     flex: 1;
     min-width: 0;
-    height: 44px;
+    height: 40px;
     background-image: linear-gradient(to right, var(--accent) 0, var(--accent) calc(15px + (100% - 30px) * var(--f, 0)), var(--track) calc(15px + (100% - 30px) * var(--f, 0)));
     background-size: 100% 10px;
     border-radius: 6px;
@@ -101,68 +98,72 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .power-slider::-webkit-slider-thumb { width: 30px; height: 30px; border-radius: 50%; }
 .power-slider::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; }
 
-/* Total of the four wheel power limits against the 80 kW cap. */
-.power-total-bar { flex: 1; min-width: 0; height: 10px; border-radius: 6px; background: var(--track); overflow: hidden; }
-.power-total-bar span { display: block; height: 100%; width: calc(100% * var(--f, 0)); background: var(--drive-front); transition: width .1s; }
-.master-power.is-full .power-total-bar span { background: var(--regen); }
-.master-power.is-full .power-readout output { color: #fbbf24; }
-
-/* Per-wheel power limit at the bottom of each card. */
-.wheel-power { width: 100%; }
-.wheel-power .power-row { gap: 8px; margin-top: 0; }
-.wheel-power .power-slider { height: 40px; }
-.rear-left .wheel-power .power-slider, .rear-right .wheel-power .power-slider { --accent: var(--drive-rear); }
-.motor-card .wheel-regen .power-slider { --accent: var(--regen); }
-.wheel-power .power-readout { min-width: 64px; }
-.wheel-power .power-readout output { font-size: 22px; }
-
-/* Regen runs from 0 at the right to -20 at the left, so it fills from the right. */
+/* Regen runs from 0 at the right to -25 at the left, so it fills from the right. */
 .regen-slider {
     --accent: var(--regen);
     flex: 1;
     min-width: 0;
-    height: 44px;
+    height: 40px;
     background-image: linear-gradient(to left, var(--accent) 0, var(--accent) calc(15px + (100% - 30px) * var(--f, 0)), var(--track) calc(15px + (100% - 30px) * var(--f, 0)));
     background-size: 100% 10px;
     border-radius: 6px;
 }
 .regen-slider::-webkit-slider-thumb { width: 30px; height: 30px; border-radius: 50%; }
 .regen-slider::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; }
-.regen-readout { min-width: 120px; }
-.master-regen.is-active .regen-readout output { color: #fbbf24; }
+.card-regen.is-active .power-readout output { color: #fbbf24; }
 
-/* Wheel cards */
-.motor-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* Selected motor on the left, its feedback charts filling the rest. */
+.motor-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; }
+
 .motor-card {
     --accent: var(--drive-front);
+    --accent-line: #38bdf8;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    padding: 12px 12px 12px;
+    gap: 10px;
+    padding: 14px;
     border: 1px solid var(--panel-border);
     border-radius: 16px;
     background: linear-gradient(160deg, rgba(39, 39, 42, .75), rgba(24, 24, 27, .8));
     transition: border-color .15s, box-shadow .15s;
 }
-.rear-left, .rear-right { --accent: var(--drive-rear); }
+.motor-card.is-rear { --accent: var(--drive-rear); --accent-line: #34d399; }
 .motor-card.is-active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 18%, transparent); }
 .motor-card.is-regen { --accent: var(--regen); }
+.motor-card .power-slider { --accent: var(--drive-front); }
+.motor-card.is-rear .power-slider { --accent: var(--drive-rear); }
 
-.motor-card-header { width: 100%; display: flex; align-items: center; gap: 10px; }
-.motor-code { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--accent); border-radius: 9px; color: var(--accent); font-size: 12px; font-weight: 900; }
-.motor-card h2 { margin: 0; font-size: 16px; font-weight: 700; color: #e4e4e7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.motor-card-header { display: flex; flex-direction: column; gap: 4px; }
+.motor-select {
+    width: 100%;
+    min-height: 48px;
+    padding: 0 40px 0 14px;
+    border: 1px solid color-mix(in srgb, var(--accent) 60%, #3f3f46);
+    border-radius: 12px;
+    background: #18181b url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+}
+.motor-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.motor-select:disabled { opacity: .6; cursor: not-allowed; }
+.motor-select option { background: #18181b; color: var(--text); }
 
+.drive-area { flex: 1; min-height: 0; display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; }
 .readout { display: flex; flex-direction: column; align-items: center; }
-.motor-value { color: var(--text); font: 800 34px/1.05 var(--mono); font-variant-numeric: tabular-nums; }
+.motor-value { color: var(--text); font: 800 46px/1.05 var(--mono); font-variant-numeric: tabular-nums; }
 .motor-card.is-active .motor-value { color: var(--accent); }
 .motor-card.is-regen .motor-value { color: #fbbf24; }
-.value-caption { color: var(--faint); font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.value-caption { color: var(--faint); font-size: 11px; font-weight: 800; letter-spacing: .14em; }
 .motor-card.is-regen .value-caption { color: #d97706; }
 .motor-card.is-regen .motor-slider { opacity: .45; }
 
-.slider-area { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.slider-area { height: 100%; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .scale-label { color: var(--faint); font: 11px var(--mono); }
 .motor-slider {
     flex: 1;
@@ -178,6 +179,18 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .motor-slider::-webkit-slider-thumb { width: 64px; height: 28px; }
 .motor-slider::-moz-range-thumb { width: 58px; height: 22px; }
 
+/* Feedback charts */
+.chart-stack { min-height: 0; display: grid; grid-template-rows: 1fr 1fr; gap: 12px; }
+.chart-panel { min-height: 0; display: flex; flex-direction: column; padding: 12px 14px 10px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
+.chart-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.chart-header h2 { margin: 0; color: #e4e4e7; font-size: 15px; font-weight: 700; }
+.chart-motor { margin-right: 6px; color: var(--muted); font: 800 12px var(--mono); }
+.chart-readout output { font: 800 28px var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.chart-readout small { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.chart-panel.is-stale .chart-readout output { color: var(--faint); }
+.chart-body { position: relative; flex: 1; min-height: 0; margin-top: 4px; }
+.chart-body canvas { position: absolute; inset: 0; display: block; }
+
 /* Bottom status line; right padding keeps it clear of the fixed Exit button. */
 .status-bar { display: flex; align-items: center; min-height: 46px; padding: 0 140px 0 16px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 13px; }
 .status-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -188,12 +201,12 @@ body.is-live .status-bar { color: #e4e4e7; }
 @media (max-width: 900px) {
     .top-bar { grid-template-columns: auto 1fr auto; }
     .can-status { grid-column: 1 / -1; grid-row: 2; }
-    .master-controls { grid-template-columns: 1fr; gap: 12px; }
 }
 
 @media (max-width: 720px), (max-height: 520px) {
     body { height: auto; overflow: auto; }
     .motor-app { height: auto; }
-    .motor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .motor-card { height: 380px; }
+    .motor-layout { grid-template-columns: 1fr; }
+    .motor-card { height: 520px; }
+    .chart-stack { grid-template-rows: 260px 260px; }
 }
