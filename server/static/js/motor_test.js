@@ -18,6 +18,8 @@ const torqueFbValue = document.getElementById('torque-fb-value');
 
 // Inverter numbers in the /ws broadcast (INV1-4 = FL, FR, RL, RR).
 const INVERTER_INDEX = { fl: 1, fr: 2, rl: 3, rr: 4 };
+// FR and RL are mounted mirrored, so their reported speed is negated to read positive when driving forward.
+const RPM_SIGN = { fl: 1, fr: -1, rl: -1, rr: 1 };
 // Power limits are remembered per motor so switching back restores the last one used.
 const powerLimits = { fl: 0, fr: 0, rl: 0, rr: 0 };
 const FEEDBACK_STALE_S = 1;
@@ -215,6 +217,7 @@ motorSelect.addEventListener('change', () => {
     render();
     setTransmissionUi(false);
     charts.forEach((chart) => chart.clear());
+    renderInverterState(null);
     previewStatus.textContent = `${motorName()} selected · transmission disabled`;
 });
 
@@ -253,7 +256,6 @@ window.addEventListener('pagehide', () => {
 // Live feedback charts: a rolling window of one value, drawn on a canvas.
 // ---------------------------------------------------------------------------
 
-const CHART_WINDOW_MS = 30000;
 const CHART_TEXT = '#a1a1aa';
 const CHART_GRID = 'rgba(255, 255, 255, .07)';
 const CHART_ZERO = 'rgba(255, 255, 255, .22)';
@@ -267,12 +269,20 @@ function niceStep(span, targetTicks) {
 }
 
 class LiveChart {
-    constructor(canvas, { decimals, minSpan, unit }) {
+    constructor(canvas, {
+        decimals, minSpan, unit, windowS = 30, tickS = 5, yTicks = 4, includeZero = true, sampleMs = 0,
+    }) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
         this.decimals = decimals;
         this.minSpan = minSpan;
         this.unit = unit;
+        this.windowMs = windowS * 1000;
+        this.windowS = windowS;
+        this.tickS = tickS; // x-axis label spacing
+        this.yTicks = yTicks;
+        this.includeZero = includeZero; // false: fit the y-axis to the data (e.g. temperatures)
+        this.sampleMs = sampleMs; // keep at most one point per sampleMs, for long windows
         this.points = []; // { t: ms, v: number | null }, null breaks the line
         this.hoverX = null;
         this.color = '#38bdf8';
@@ -307,14 +317,24 @@ class LiveChart {
 
     push(t, v) {
         // Only one null in a row is needed to break the line.
-        if (v === null && this.points.length && this.points[this.points.length - 1].v === null) return;
+        const last = this.points[this.points.length - 1];
+        if (v === null && last && last.v === null) return;
+        if (this.sampleMs && v !== null && last && last.v !== null && t - last.t < this.sampleMs) return;
         this.points.push({ t, v });
-        const cutoff = t - CHART_WINDOW_MS;
+        const cutoff = t - this.windowMs;
         while (this.points.length > 1 && this.points[1].t < cutoff) this.points.shift();
     }
 
     range() {
         const values = this.points.filter((p) => p.v !== null).map((p) => p.v);
+        if (!this.includeZero) {
+            // Centre the minimum span on the data instead of anchoring it on zero.
+            const mid = values.length ? (Math.min(...values) + Math.max(...values)) / 2 : 0;
+            const lo = Math.min(mid - this.minSpan / 2, ...values);
+            const hi = Math.max(mid + this.minSpan / 2, ...values);
+            const step = niceStep(hi - lo, this.yTicks);
+            return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
+        }
         let lo = Math.min(0, ...values);
         let hi = Math.max(0, ...values);
         if (hi - lo < this.minSpan) {
@@ -329,7 +349,7 @@ class LiveChart {
                 hi = lo + this.minSpan;
             }
         }
-        const step = niceStep(hi - lo, 4);
+        const step = niceStep(hi - lo, this.yTicks);
         return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
     }
 
@@ -342,7 +362,7 @@ class LiveChart {
         const plotH = h - pad.top - pad.bottom;
         const now = performance.now();
         const { lo, hi, step } = this.range();
-        const x = (t) => pad.left + plotW * (1 - (now - t) / CHART_WINDOW_MS);
+        const x = (t) => pad.left + plotW * (1 - (now - t) / this.windowMs);
         const y = (v) => pad.top + plotH * (1 - (v - lo) / (hi - lo));
 
         // Recessive grid and axis labels.
@@ -362,10 +382,11 @@ class LiveChart {
         }
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        for (let s = 30; s >= 0; s -= 5) {
-            const xx = pad.left + plotW * (1 - s / 30);
-            ctx.textAlign = s === 30 ? 'left' : s === 0 ? 'right' : 'center';
-            ctx.fillText(s === 0 ? 'now' : `−${s}s`, xx, h - pad.bottom + 6);
+        for (let s = this.windowS; s >= 0; s -= this.tickS) {
+            const xx = pad.left + plotW * (1 - s / this.windowS);
+            ctx.textAlign = s === this.windowS ? 'left' : s === 0 ? 'right' : 'center';
+            const label = s % 60 === 0 && s >= 60 ? `−${s / 60}m` : `−${s}s`;
+            ctx.fillText(s === 0 ? 'now' : label, xx, h - pad.bottom + 6);
         }
 
         // The series: a 2px line, broken where feedback was missing.
@@ -435,7 +456,10 @@ class LiveChart {
 
 const rpmChart = new LiveChart(document.getElementById('rpm-chart'), { decimals: 0, minSpan: 500, unit: 'RPM' });
 const torqueChart = new LiveChart(document.getElementById('torque-chart'), { decimals: 1, minSpan: 10, unit: 'Nm' });
-const charts = [rpmChart, torqueChart];
+const motorTempChart = new LiveChart(document.getElementById('motor-temp-chart'), {
+    decimals: 1, minSpan: 10, unit: '°C', windowS: 300, tickS: 60, yTicks: 2, includeZero: false, sampleMs: 1000,
+});
+const charts = [rpmChart, torqueChart, motorTempChart];
 
 function chartColor() {
     // Line colour follows the motor's accent: front blue, rear green.
@@ -447,6 +471,72 @@ function setFeedbackReadout(output, value, decimals) {
     output.closest('.chart-panel').classList.toggle('is-stale', value === null);
 }
 
+// ---------------------------------------------------------------------------
+// Status of the selected inverter, as on the dynamic dashboard.
+// ---------------------------------------------------------------------------
+
+// Status1 byte 1 error codes, as decoded on the other dashboards.
+const INVERTER_ERRORS = {
+    0: 'No error',
+    1: 'Instantaneous overcurrent (INSTANT_OC)',
+    2: 'RMS overcurrent (RMS_OC)',
+    3: 'Inverter over-temperature (INV_OT)',
+    4: 'Motor over-temperature (MOT_OT)',
+    5: 'Encoder error (ENC)',
+    6: 'CAN timeout (CAN_OT)',
+    7: 'Gate driver error (GATE)',
+    8: 'Hardware overcurrent (HW_OC)',
+};
+const inverterState = document.getElementById('inverter-state');
+const stateErrorText = document.getElementById('state-error-text');
+const stateErrorCode = document.getElementById('state-error-code');
+const heartbeatDot = document.getElementById('heartbeat-dot');
+const inverterFields = [
+    ['inv-torque', 'torque', 2, ' Nm'],
+    ['inv-dc-voltage', 'dc_voltage', 1, ' V'],
+    ['inv-dc-current', 'dc_current', 1, ' A'],
+    ['inv-mos-temp', 'mos_temp', 1, ' °C'],
+    ['inv-mcu-temp', 'mcu_temp', 1, ' °C'],
+    ['inv-motor-temp', 'motor_temp', 1, ' °C'],
+].map(([id, key, decimals, unit]) => ({ el: document.getElementById(id), key, decimals, unit }));
+const heartbeatValue = document.getElementById('inv-heartbeat');
+
+function renderInverterState(inverter) {
+    // inverter is this motor's broadcast entry, or null when its Status1 is not fresh.
+    // Status1 byte 0 bits: 1 ready, 2 enabled, 3 fault, 4 HV; byte 1 is the error code.
+    const status = inverter?.status;
+    const valid = Array.isArray(status) && status.length >= 2;
+    inverterState.classList.toggle('is-stale', !valid);
+    const flags = valid ? {
+        ready: (status[0] >> 1) & 1,
+        enabled: (status[0] >> 2) & 1,
+        fault: (status[0] >> 3) & 1,
+        hv: (status[0] >> 4) & 1,
+    } : {};
+    inverterState.querySelectorAll('.state-flag').forEach((el) => {
+        el.classList.toggle('is-on', Boolean(flags[el.dataset.flag]));
+    });
+    if (valid) {
+        const code = status[1];
+        stateErrorText.textContent = INVERTER_ERRORS[code] ?? 'Unknown error';
+        stateErrorCode.textContent = `0x${code.toString(16).toUpperCase().padStart(4, '0')}`;
+        inverterState.classList.toggle('has-error', code !== 0 || Boolean(flags.fault));
+    } else {
+        stateErrorText.textContent = 'No inverter status';
+        stateErrorCode.textContent = '';
+        inverterState.classList.remove('has-error');
+    }
+
+    inverterFields.forEach(({ el, key, decimals, unit }) => {
+        const value = inverter?.[key];
+        el.textContent = Number.isFinite(value) ? `${value.toFixed(decimals)}${unit}` : '—';
+    });
+    const heartbeat = inverter?.heartbeat;
+    heartbeatValue.textContent = heartbeat === true ? 'OK' : heartbeat === false ? 'Fail' : '—';
+    heartbeatValue.className = heartbeat === true ? 'is-ok' : heartbeat === false ? 'is-bad' : '';
+    heartbeatDot.className = `heartbeat-dot${heartbeat === true ? ' is-ok' : heartbeat === false ? ' is-bad' : ''}`;
+}
+
 function handleBroadcast(data) {
     const inverter = data.inverters?.[INVERTER_INDEX[selectedMotor()]];
     // Feedback counts as live only while the bus is up and this inverter reported within the last second.
@@ -454,13 +544,16 @@ function handleBroadcast(data) {
         inverter && data.vehicle_connected && inverter.last_update && data.last_data_time
         && data.last_data_time - inverter.last_update <= FEEDBACK_STALE_S,
     );
-    const rpm = fresh && Number.isFinite(inverter.speed) ? inverter.speed : null;
+    // `|| 0` keeps a flipped 0 from showing as -0.
+    const rpm = fresh && Number.isFinite(inverter.speed) ? (RPM_SIGN[selectedMotor()] * inverter.speed) || 0 : null;
     const torque = fresh && Number.isFinite(inverter.torque) ? inverter.torque : null;
     const t = performance.now();
     rpmChart.push(t, rpm);
     torqueChart.push(t, torque);
     setFeedbackReadout(rpmValue, rpm, 0);
     setFeedbackReadout(torqueFbValue, torque, 1);
+    motorTempChart.push(t, fresh && Number.isFinite(inverter.motor_temp) ? inverter.motor_temp : null);
+    renderInverterState(fresh ? inverter : null);
 }
 
 function drawCharts() {

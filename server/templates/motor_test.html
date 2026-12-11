@@ -86,6 +86,38 @@
                     <div class="chart-body"><canvas id="torque-chart" aria-label="Torque feedback over the last 30 seconds" role="img"></canvas></div>
                 </article>
             </section>
+
+            <section class="status-panel" aria-label="Selected inverter status">
+                <header class="chart-header">
+                    <h2><span class="chart-motor">FL</span> Inverter status</h2>
+                    <span id="heartbeat-dot" class="heartbeat-dot" title="Inverter heartbeat"></span>
+                </header>
+                <div id="inverter-state" class="inverter-state is-stale" role="status" aria-label="Inverter state">
+                    <div class="state-flags">
+                        <span class="state-flag" data-flag="ready">Ready</span>
+                        <span class="state-flag" data-flag="enabled">Enable</span>
+                        <span class="state-flag is-bad" data-flag="fault">Fault</span>
+                        <span class="state-flag" data-flag="hv">HV</span>
+                    </div>
+                    <div class="state-error">
+                        <span id="state-error-text">No inverter status</span>
+                        <code id="state-error-code"></code>
+                    </div>
+                </div>
+                <dl class="inverter-values">
+                    <dt>Torque</dt><dd id="inv-torque">—</dd>
+                    <dt>DC voltage</dt><dd id="inv-dc-voltage">—</dd>
+                    <dt>DC current</dt><dd id="inv-dc-current">—</dd>
+                    <dt>MOS temp</dt><dd id="inv-mos-temp">—</dd>
+                    <dt>MCU temp</dt><dd id="inv-mcu-temp">—</dd>
+                    <dt>Motor temp</dt><dd id="inv-motor-temp">—</dd>
+                    <dt>Heartbeat</dt><dd id="inv-heartbeat">—</dd>
+                </dl>
+                <div class="mini-chart">
+                    <span class="control-label">Motor temp · last 5 min</span>
+                    <div class="chart-body"><canvas id="motor-temp-chart" aria-label="Motor temperature over the last 5 minutes" role="img"></canvas></div>
+                </div>
+            </section>
         </section>
 
         <footer class="status-bar">

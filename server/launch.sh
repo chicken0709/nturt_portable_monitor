@@ -68,6 +68,9 @@ CHROMIUM_FLAGS=(
     --no-first-run
     --force-device-scale-factor=1.0
     --touch-events=enabled
+    # Don't use the desktop keyring: a locked keyring makes Chromium wait on an
+    # "Unlock Keyring" dialog hidden behind the kiosk window, leaving a white screen.
+    --password-store=basic
 )
 if [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
     CHROMIUM_FLAGS+=(--ozone-platform=wayland)

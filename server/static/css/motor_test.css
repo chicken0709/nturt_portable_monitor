@@ -113,7 +113,7 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .card-regen.is-active .power-readout output { color: #fbbf24; }
 
 /* Selected motor on the left, its feedback charts filling the rest. */
-.motor-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; }
+.motor-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr) 340px; gap: 12px; }
 
 .motor-card {
     --accent: var(--drive-front);
@@ -198,6 +198,41 @@ body.is-live .status-bar { color: #e4e4e7; }
 
 @keyframes pulse { 50% { opacity: .35; } }
 
+/* Status of the selected inverter, as on the dynamic dashboard. */
+.status-panel { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 10px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
+.inverter-state { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--panel-border); border-radius: 12px; background: rgba(9, 9, 11, .5); }
+.state-flags { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.state-flag { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; border-radius: 8px; background: #18181b; color: var(--faint); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.state-flag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #3f3f46; }
+.state-flag.is-on { color: #e4e4e7; }
+.state-flag.is-on::before { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, .6); }
+.state-flag.is-bad.is-on { color: #fca5a5; }
+.state-flag.is-bad.is-on::before { background: var(--live); box-shadow: 0 0 8px rgba(239, 68, 68, .7); }
+.state-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.state-error span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.state-error code { flex: none; color: var(--faint); font: 12px var(--mono); }
+.inverter-state.has-error { border-color: rgba(239, 68, 68, .6); }
+.inverter-state.has-error .state-error span { color: #fca5a5; font-weight: 700; }
+.inverter-state.is-stale .state-flags { opacity: .5; }
+
+.inverter-values { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 0; margin: 0; }
+.inverter-values dt, .inverter-values dd { padding: 9px 2px; border-bottom: 1px solid var(--panel-border); }
+.inverter-values dt { color: var(--muted); font-size: 13px; }
+.inverter-values dd { margin: 0; color: var(--text); font: 700 15px var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.inverter-values dd.is-ok { color: #6ee7b7; }
+.inverter-values dd.is-bad { color: #fca5a5; }
+.mini-chart { flex: 1 0 120px; min-height: 120px; display: flex; flex-direction: column; gap: 4px; }
+.heartbeat-dot { flex: none; align-self: center; width: 12px; height: 12px; border-radius: 50%; background: #3f3f46; }
+.heartbeat-dot.is-ok { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, .6); animation: pulse 1s ease-in-out infinite; }
+.heartbeat-dot.is-bad { background: var(--live); box-shadow: 0 0 8px rgba(239, 68, 68, .7); }
+
+@media (max-width: 1100px) {
+    body { height: auto; overflow: auto; }
+    .motor-app { height: auto; }
+    .motor-layout { grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: 560px auto; }
+    .status-panel { grid-column: 1 / -1; height: 420px; }
+}
+
 @media (max-width: 900px) {
     .top-bar { grid-template-columns: auto 1fr auto; }
     .can-status { grid-column: 1 / -1; grid-row: 2; }
@@ -209,4 +244,5 @@ body.is-live .status-bar { color: #e4e4e7; }
     .motor-layout { grid-template-columns: 1fr; }
     .motor-card { height: 520px; }
     .chart-stack { grid-template-rows: 260px 260px; }
+    .status-panel { height: 560px; }
 }
