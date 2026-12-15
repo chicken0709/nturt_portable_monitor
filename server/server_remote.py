@@ -10,6 +10,7 @@ import can
 import time
 import hmac
 import signal
+import struct
 import asyncio
 import hashlib
 import uvicorn
@@ -61,6 +62,14 @@ MOTOR_TORQUE_RAW_PER_UNIT = 40  # CTRL_TRQ_CMD raw value = slider value x 40 (0.
 MOTOR_POWER_LIMIT_MAX_KW = 30  # Power limit slider range, 0 to 30 kW
 MOTOR_POWER_LIMIT_RAW_FULL_SCALE = 1000  # CTRL_POWER_LIMIT raw value: 0-30 kW mapped linearly to 0-1000
 
+# Send RTC button: TIMESTAMP (0x100) on CAN0, see NTUR_EP6_261201.dbc.
+# Sent in Taipei time so the inverter can use it as is; note that can_decoder.py reads 0x100 as UTC.
+TIMESTAMP_FRAME_ID = 0x100
+TIMESTAMP_EPOCH_MS = 441763200 * 1000  # 1984-01-01 00:00:00 UTC
+TIMESTAMP_UTC_OFFSET_MS = 8 * 60 * 60 * 1000  # Taipei, UTC+8
+INVERTER_ONLINE_S = 1.0  # The inverter must have sent a frame on CAN0 this recently
+CLOCK_SYNC_MARKER = Path("/run/systemd/timesync/synchronized")  # Cleared at boot, created after an NTP sync
+
 # FastAPI app setup
 app = FastAPI()
 app.add_middleware(
@@ -108,6 +117,8 @@ class RemoteCANServer:
         self.motor_test_error = ""
         self.motor_test_lock = asyncio.Lock()
         self.motor_test_task = None
+        # Send RTC check (monotonic time, so an NTP clock step does not affect it)
+        self.can0_last_rx = None
         
         # Initialize CAN decoder
         self.decoder = CANDecoder()
@@ -142,6 +153,8 @@ class RemoteCANServer:
                 message = await asyncio.to_thread(bus.recv, 0.5)
                 if message is None:
                     continue
+                if interface == "can0":
+                    self.can0_last_rx = time.monotonic()
                 self.decoder.decode_can_message(message)
                 self.message_count += 1
                 received_at = time.time()
@@ -280,6 +293,26 @@ class RemoteCANServer:
                         await asyncio.to_thread(self._send_disabled_motor_frames)
                     except Exception:
                         pass
+
+    async def send_rtc(self):
+        # Check that the time is valid and the inverter is online, then send one TIMESTAMP frame.
+        if "can0" not in self.can_buses:
+            raise RuntimeError("CAN0 is unavailable. Check the interface and CAN adapter.")
+        if not CLOCK_SYNC_MARKER.exists():
+            raise RuntimeError("The Pi's clock has not synced since boot. Connect it to the internet and try again.")
+        # With no inverter to acknowledge it, the frame would keep retrying and arrive later with an old time.
+        if self.can0_last_rx is None or time.monotonic() - self.can0_last_rx > INVERTER_ONLINE_S:
+            raise RuntimeError("No inverter is responding on CAN0. Check its power and wiring.")
+        return await asyncio.to_thread(self._send_timestamp_frame)
+
+    def _send_timestamp_frame(self):
+        now_ms = time.time_ns() // 1_000_000
+        days, ms = divmod(now_ms + TIMESTAMP_UTC_OFFSET_MS - TIMESTAMP_EPOCH_MS, 86_400_000)
+        payload = struct.pack("<IH", ms, days)
+        self.can_buses["can0"].send(
+            can.Message(arbitration_id=TIMESTAMP_FRAME_ID, data=payload, is_extended_id=False)
+        )
+        return now_ms
 
     def close_can_interfaces(self):
         for task in self.can_reader_tasks:
@@ -586,6 +619,18 @@ async def motor_test_control(request: Request):
     except (ValueError, RuntimeError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     return _motor_test_snapshot()
+
+@app.post('/api/motor-test/send-rtc')
+async def motor_test_send_rtc(request: Request):
+    if not _is_local_motor_control_request(request):
+        raise HTTPException(status_code=403, detail="Sending RTC is only available from the Pi's local app.")
+    if not can_server:
+        raise HTTPException(status_code=503, detail="CAN server is not initialized.")
+    try:
+        sent_ms = await can_server.send_rtc()
+    except (RuntimeError, OSError, can.CanError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {"sent_ms": sent_ms}
 
 @app.post('/api/app/exit')
 async def exit_app(request: Request):

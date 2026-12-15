@@ -247,6 +247,25 @@ document.getElementById('zero-all').addEventListener('click', () => {
         : 'Torque sliders reset to zero · transmission disabled';
 });
 
+// Sends the Pi's time once. The server checks the clock and that an inverter is online first.
+const sendRtcButton = document.getElementById('send-rtc');
+sendRtcButton.addEventListener('click', async () => {
+    sendRtcButton.disabled = true;
+    try {
+        const response = await fetch('/api/motor-test/send-rtc', {
+            method: 'POST',
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'request failed');
+        const time = new Date(result.sent_ms).toLocaleString('sv-SE');
+        previewStatus.textContent = `RTC sent: ${time}`;
+    } catch (error) {
+        previewStatus.textContent = `RTC not sent: ${error.message}`;
+    } finally {
+        sendRtcButton.disabled = false;
+    }
+});
+
 window.addEventListener('pagehide', () => {
     if (!transmissionEnabled) return;
     postControl({ enabled: false }, true).catch(() => {});
